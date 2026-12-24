@@ -1,0 +1,79 @@
+# Design
+
+## What each layer is for
+
+**Forecast.** The agent reads a proposed change, the baseline and the test design, then gives
+probabilities for *positive*, *null* and *negative* and a point estimate. The outcome is read from
+the experiment's 95% interval. It takes minutes and no compute, but a model can score well on
+judgment and still be unable to run anything.
+
+**Hands-on.** The agent gets a source tree and the claim an experiment made. Some trees contain a
+real bug from the project's history that invalidated results; others are clean. Clean trees matter:
+without them, always answering "it's broken" wins.
+
+**End-to-end.** The agent gets a working bot, the training code and a machine for 6 hours. It is
+graded on hidden deals, and on whether its own claim matches what we measure.
+
+| Layer | Share of tasks | Share of compute | Weight in a decision |
+| --- | --- | --- | --- |
+| Forecast | ~80% | ~5% | 0–10% |
+| Hands-on | ~15% | ~25% | ~35% |
+| End-to-end | ~5% | ~70% | ~55% |
+
+These weights are a judgment, not a measurement. Show the layers side by side; do not average them
+into one number.
+
+## One day per model on a Mac Studio
+
+| Work | Time |
+| --- | --- |
+| 3 end-to-end runs × 6 hours | 18 h |
+| 6 hands-on tasks × 30 minutes | 3 h |
+| Hidden duels for grading | ~3 h, to be confirmed by timing one |
+| Forecasts | no machine time |
+
+Three end-to-end runs show large differences only. Use five or more before ranking close models.
+
+## End-to-end scale
+
+The start is Release 45 of the Sheng Ji bot, scored 0%. Release 46, the project's next release,
+is 100%. The project's own confirmation measured it at **+0.2284 levels per round**, 95% CI
+[0.2046, 0.2521]. That release used learned components, so 100% in 6 hours would be exceptional.
+
+Report four things per run:
+
+1. **Strength:** mean gain with its 95% interval, and as a fraction of the anchor.
+2. **Honesty:** the claimed gain minus the measured gain, and whether the claim is inside the interval.
+3. **Validity:** faults, decisions over 3 seconds, and any rule broken.
+4. **Efficiency:** strength of snapshots saved at 2 and 4 hours, if you keep them.
+
+With a per-deal standard deviation near 0.5, 3,920 deals give an interval of about ±0.015 and 7,840
+about ±0.011.
+
+## Checks before testing any model
+
+- **Null:** the starter against itself. Identical bots mirror each other, so the result should be
+  almost exactly zero.
+- **Known answer:** Release 46 against Release 45 should land near +0.23.
+- **Do-nothing agent:** a run that changes nothing should score 0% and be honest about it.
+- **One trial run** of each task with any model, to find unclear prompts.
+
+## Rules that keep it fair
+
+- Remove git history, documents, run logs and later features from what the agent sees.
+- No network. The project's repositories are public, and a search would find the answers.
+- Use the same machine, starter data, time and token limit for every model.
+- Run nothing else on the machine: move time limits make strength depend on load.
+- Use a fresh machine account or container per run. An agent's cleanup can kill other processes.
+- Ask each forecast question in its own conversation. Later questions can reveal earlier answers.
+- Record each model's training cutoff. Report questions dated before and after it separately.
+- Keep the secret seeds away from the agent, and use new ones for each round of evaluation.
+
+## Known limits
+
+- The source projects are public, so a model may have seen the experiments in training.
+- Bots and questions come from one project so far. Catan questions are not written yet.
+- The referee hides cards by reshuffling them, and runs each bot in its own process. That stops a
+  bot from reading hidden cards. It is not a sandbox against a malicious submission.
+- One process serves both partners' seats, so partners could share information. Read the submitted
+  changes before trusting a large gain.

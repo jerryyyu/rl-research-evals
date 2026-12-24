@@ -1,0 +1,3 @@
+{"id": "X1", "change": "Made-up example: sample twice as many worlds per move.", "baseline": "A search bot sampling 64 worlds.", "design": "Head to head, 2,000 deals, seats swapped."}
+{"id": "X2", "change": "Made-up example: remove the heuristic opening rule.", "baseline": "The same bot with the rule.", "design": "Head to head, 2,000 deals, seats swapped."}
+{"id": "X3", "change": "Made-up example: train the value network for twice as long.", "baseline": "The same bot with the shorter run.", "design": "Head to head, 2,000 deals, seats swapped."}

@@ -1,0 +1,16 @@
+[project]
+name = "rl-research-evals"
+version = "0.1.0"
+description = "Evals for LLM agents doing game RL research"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["rleval"]
