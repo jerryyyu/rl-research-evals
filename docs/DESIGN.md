@@ -47,16 +47,24 @@ Report four things per run:
 3. **Validity:** faults, decisions over 3 seconds, and any rule broken.
 4. **Efficiency:** strength of snapshots saved at 2 and 4 hours, if you keep them.
 
-With a per-deal standard deviation near 0.5, 3,920 deals give an interval of about ±0.015 and 7,840
-about ±0.011.
+Precision depends on how differently the two bots play. Release 46 against Release 45 had a per-deal
+standard deviation of 0.69 here, so 3,920 deals would give about ±0.022 and 7,840 about ±0.015.
+Closer bots vary less.
+
+The +0.2284 came from a different test: both releases against a common older bot. Measure the anchor
+again with this referee, at full size, before quoting percentages.
 
 ## Checks before testing any model
 
 - **Null:** the starter against itself. Identical bots mirror each other, so the result should be
   almost exactly zero.
-- **Known answer:** Release 46 against Release 45 should land near +0.23.
+- **Known answer:** Release 46 against Release 45 should be clearly positive, near +0.23.
 - **Do-nothing agent:** a run that changes nothing should score 0% and be honest about it.
 - **One trial run** of each task with any model, to find unclear prompts.
+
+A first pass on a 4-core cloud machine: the starter against the original Release 45 scored exactly 0
+on all 10 deals, and Release 46 beat Release 45 by +0.307, 95% CI [+0.200, +0.417], over 150 deals.
+Neither had a fault. A deal took about 23 seconds of bot time, so 3,920 deals is about 25 core-hours.
 
 ## Rules that keep it fair
 
