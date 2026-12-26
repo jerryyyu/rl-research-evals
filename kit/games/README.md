@@ -18,11 +18,17 @@ Every game gets the same four layers. The launcher and grader know no game by na
 4. **Research context**: any task can run with a library of research papers. Papers about the game itself are
    taken out. Compare runs with and without it to see whether a model can use research.
 
+## Stronger opponents
+
+When agents beat every opponent of a from-scratch task, add their bots as new ones:
+`./add-opponent.py catan results/APP/out/RUN/bot.tar.gz 6-agent-a`. They go to `private/`. Scores from before and
+after stay comparable for each opponent. Go and chess opponents need a measured rating, so this does not work there.
+
 ## Adding a game
 
 1. Write a referee in `rleval/`, with the options and output of `chess_match.py`: `--baseline`, `--candidate`,
    `--seed0`, a count, `--workers`, `--out`; one JSON line per paired unit with `deal`, `gain`, `faults`,
-   `over_target` and `seconds`.
+   `over_target`, `decisions` and `seconds`. Start the candidate afresh for every game (`fresh=True`).
 2. Make `games/NAME/` with `game.json`, `trees/scratch/` (what the agent starts with; `TASK.md` must say
    "You have 6 hours") and `ladder/` (one side file per opponent, weakest first).
 3. Put anything that must stay private in `kit/private/games/NAME/`, in the same shape. Pack its `trees/` as
@@ -40,6 +46,6 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | `filter` | Patterns that name the game, to leave papers about it out of the library |
 | `tasks` | `start` is the agent's folder. Graded by a `ladder` of opponents, or against one `baseline` |
 
-A task can also have `ratings` (known Elo per opponent), `claim` (the key read from `CLAIM.json`), `args` (more
+A task can also have `equal_time` (a second match at the opponent's own speed; the referee must take `--pace`), `ratings` (known Elo per opponent), `claim` (the key read from `CLAIM.json`), `args` (more
 referee options), `unseen` (a second opponent, to check that a gain carries over), `only` (the one folder
 that is graded) and `anchor` (a stronger reference bot in `private/anchors/`).

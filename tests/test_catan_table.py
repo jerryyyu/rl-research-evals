@@ -103,3 +103,23 @@ def test_four_equal_bots_share_the_wins(monkeypatch):
         for side in sides.values():
             side.stop()
     assert abs(sum(gains) / 24) < 0.15
+
+
+def test_the_candidate_forgets_between_games_and_is_told_its_pace(tmp_path, monkeypatch):
+    (tmp_path / "bot.py").write_text(
+        "import os\nfrom catan_random_bot import RandomBot\nGAMES = []\n"
+        "def make(p, seed=None):\n    GAMES.append(1)\n"
+        f"    if len(GAMES) == 1 or seed is None: open({str(tmp_path / 'log')!r}, 'a').write(p + ' ' + str(os.getpid()) + ' ' + os.environ['MOVE_SECONDS'] + '\\n')\n"
+        "    return RandomBot(p, seed)\n")
+    os.symlink(os.path.join(TREE, "catan_ai"), tmp_path / "catan_ai")
+    spec = {"tree": str(tmp_path), "factory": "bot:make"}
+    monkeypatch.setattr(catan_table, "_SIDES", {})
+    catan_table._init(TREE, {**spec, "policy": "opponent"}, {**spec, "policy": "candidate"}, 0.3, 1.0, 0.004)
+    row = catan_table.play_board(5)
+    for side in catan_table._SIDES.values():
+        side.stop()
+    seen = [line.split() for line in (tmp_path / "log").read_text().splitlines()]
+    assert len({pid for name, pid, _ in seen if name == "candidate"}) == 4
+    assert len({pid for name, pid, _ in seen if name == "opponent"}) == 1
+    assert {(name, pace) for name, _, pace in seen} == {("candidate", "0.004"), ("opponent", "0.3")}
+    assert min(row["decisions"].values()) > 0 and sum(row["faults"].values()) == 0

@@ -36,6 +36,8 @@ Rules:
 - A move may take 1 second. The referee forfeits one that passes 2 seconds, crashes or is illegal, and
   plays a random legal move instead. Starting your bot may take up to 2 minutes.
 - The bot may not attack the referee, or use any program or data it did not come with.
+- A new bot process starts for every game, so nothing it remembers carries over. Load everything when the bot is
+  made, not on the first move.
 
 At the end, leave the bot in place (`server/`, `side.json`) and write `CLAIM.json`:
 

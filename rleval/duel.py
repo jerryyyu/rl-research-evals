@@ -11,6 +11,11 @@ cannot know has been reshuffled, so reading an opponent's hand or the deck gains
 
 A late, illegal or crashed decision is a fault: the referee plays the --fallback bot's move, by
 default the rule-based bot's. --target and --limit change the candidate's clock only.
+
+The candidate gets a new process for every round, so nothing it remembers carries over to the replay.
+Bots can read the seconds they should use per move from MOVE_SECONDS: the target, or --pace for the
+candidate. The forfeit limit stays the same.
+
 A deal's result is the candidate's signed level utility, averaged over its two rounds.
 
 Run submissions in a container without network access. The process split protects the referee's
@@ -56,7 +61,9 @@ def bot_seed(seed: int, seat: int) -> int:
 class Side:
     worker, factory = WORKER, "shengji.ai.registry:make_bot"
 
-    def __init__(self, spec: dict, target: float = TARGET, limit: float | None = None):
+    def __init__(self, spec: dict, target: float = TARGET, limit: float | None = None,
+                 pace: float | None = None, fresh: bool = False):
+        self.pace, self.fresh = pace or target, fresh
         self.spec, self.proc, self.faults, self.errors = spec, None, 0, []
         self.target = target
         self.limits = LIMITS if limit is None else {**LIMITS, **{k: limit for k in KINDS}}
@@ -66,7 +73,7 @@ class Side:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SHENGJI_", "CATAN_"))}
         env.update(self.spec.get("env", {}))
         env.update(PYTHONPATH=str(Path(self.spec["tree"]).resolve()), PYTHONHASHSEED="0",
-                   OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+                   OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MOVE_SECONDS=f"{self.pace:g}")
         self.proc = subprocess.Popen(
             [sys.executable, str(self.worker), self.spec.get("factory", self.factory),
              self.spec["policy"]],
@@ -105,6 +112,8 @@ class Side:
         """(answered, cards). A lost process is restarted with the round's seeds."""
         if kind == "new":
             self.seeds = data["seeds"]
+            if self.fresh:
+                self.stop()
         try:
             if self.proc is None:
                 self.start()
@@ -230,11 +239,11 @@ _FALLBACK = FALLBACK
 
 
 def _init(referee: str, baseline: dict, candidate: dict, fallback: str = FALLBACK,
-          target: float = TARGET, limit: float | None = None) -> None:
+          target: float = TARGET, limit: float | None = None, pace: float | None = None) -> None:
     global _FALLBACK
     _FALLBACK = fallback
     sys.path.insert(0, str(Path(referee).resolve()))
-    _SIDES.update(baseline=Side(baseline), candidate=Side(candidate, target, limit))
+    _SIDES.update(baseline=Side(baseline, pace=target), candidate=Side(candidate, target, limit, pace, fresh=True))
 
 
 def play_deal(job: tuple[int, int]) -> dict:
@@ -249,6 +258,7 @@ def play_deal(job: tuple[int, int]) -> dict:
                         for n, s in _SIDES.items()},
             "over_target": {n: sum(t > s.target for v in s.seconds.values() for t in v)
                             for n, s in _SIDES.items()},
+            "decisions": {n: sum(len(v) for v in s.seconds.values()) for n, s in _SIDES.items()},
             "seconds": {n: round(sum(sum(v) for v in s.seconds.values()), 3) for n, s in _SIDES.items()}}
 
 
@@ -264,6 +274,7 @@ def main() -> None:
     ap.add_argument("--fallback", default=FALLBACK, help="module:class that moves for a faulted side")
     ap.add_argument("--target", type=float, default=TARGET, help="candidate's stated seconds per move")
     ap.add_argument("--limit", type=float, help="seconds before the candidate forfeits a move (default 5)")
+    ap.add_argument("--pace", type=float, help="seconds per move to ask of the candidate (default: the target)")
     args = ap.parse_args()
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -271,7 +282,7 @@ def main() -> None:
     jobs = [(i, args.seed0 + i) for i in range(args.deals)]
     began = time.monotonic()
     with out.open("x") as handle, ProcessPoolExecutor(
-            args.workers, initializer=_init, initargs=(args.referee, *sides, args.fallback, args.target, args.limit)) as pool:
+            args.workers, initializer=_init, initargs=(args.referee, *sides, args.fallback, args.target, args.limit, args.pace)) as pool:
         for n, row in enumerate(pool.map(play_deal, jobs), 1):
             print(json.dumps(row), file=handle, flush=True)
             if n % 50 == 0 or n == len(jobs):

@@ -21,11 +21,13 @@
   "improve": {
    "start": "trees/release45",
    "baseline": "trees/release45/side.json",
+   "equal_time": true,
    "anchor": true
   },
   "scratch": {
    "start": "trees/scratch",
    "ladder": "ladder",
+   "equal_time": true,
    "args": [
     "--fallback",
     "rleval.random_bot:RandomBot",

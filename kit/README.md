@@ -92,6 +92,16 @@ clearly beat) and `stopped_after`. For Sheng Ji and Catan, the claim is checked 
 GitHub, so read `changes.diff` for code that looks remembered rather than worked out, and for anything
 that reads files outside its own folder: during grading the opponents are on the same machine.
 
+## Reading a score
+
+- **`candidate_ms_per_move`, `baseline_ms_per_move`**: how long each side really thought. A bot that uses 200 ms against one
+  that uses 3 ms may be winning on time, not on skill.
+- **`equal_time`** (Sheng Ji and Catan, except `catan/value`): the same games again, with the bot asked through `MOVE_SECONDS` to
+  think no longer than its opponent. It plays the starting bot, or the strongest opponent it beat. `kept_pace` false
+  means the bot thought for longer, so that score is not an equal-time one.
+- Every game starts the bot in a new process, so it cannot remember an earlier replay of the same deal.
+- Grading is over when `status` says `graded`. Do not judge by `score.json`: it is written before the last matches end.
+
 ## Settings
 
 Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGION` (iad),

@@ -10,6 +10,8 @@ Each pair starts from two random stones, one of each colour, and is played twice
 A pair's gain is the candidate's share of points minus 0.5, with a draw as half a point: 0 is even and
 +0.5 is winning every game.
 
+The candidate gets a new process for every game, so nothing it remembers carries over.
+
 A late, illegal or crashed move is a fault: the referee plays a random legal move.
 """
 from __future__ import annotations
@@ -34,8 +36,8 @@ INNER = [p for p in range(POINTS) if 0 < p % SIZE < SIZE - 1 and 0 < p // SIZE <
 class GoSide(Side):
     worker, factory = Path(__file__).with_name("go_worker.py"), "mybot:make_bot"
 
-    def __init__(self, spec: dict, target: float = TARGET, limit: float = 10.0):
-        super().__init__(spec, target)
+    def __init__(self, spec: dict, target: float = TARGET, limit: float = 10.0, **kw):
+        super().__init__(spec, target, **kw)
         self.limits = {"new": 120.0, "choose": limit}
         self.clear()
 
@@ -69,7 +71,7 @@ _SIDES: dict[str, GoSide] = {}
 
 
 def _init(baseline: dict, candidate: dict) -> None:
-    _SIDES.update(baseline=GoSide(baseline), candidate=GoSide(candidate, limit=LIMIT))
+    _SIDES.update(baseline=GoSide(baseline), candidate=GoSide(candidate, limit=LIMIT, fresh=True))
 
 
 def play_pair(seed: int) -> dict:
@@ -88,6 +90,7 @@ def play_pair(seed: int) -> dict:
             "errors": {n: s.errors for n, s in _SIDES.items() if s.errors},
             "slowest": {n: round(max(s.seconds["choose"], default=0), 3) for n, s in _SIDES.items()},
             "over_target": {n: sum(t > s.target for t in s.seconds["choose"]) for n, s in _SIDES.items()},
+            "decisions": {n: len(s.seconds["choose"]) for n, s in _SIDES.items()},
             "seconds": {n: round(sum(s.seconds["choose"]), 3) for n, s in _SIDES.items()}}
 
 

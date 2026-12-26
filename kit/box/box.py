@@ -256,7 +256,7 @@ def save_bot(work, tar):
         return f"not saved: {exc}"
 
 
-def duel(task, candidate, baseline, seed, deals, out, claim=None):
+def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=()):
     folder, game, settings = load(task)
     out.mkdir(parents=True, exist_ok=True)
     scratch = SRV / "scratch" / uuid.uuid4().hex
@@ -265,7 +265,7 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None):
     workers = max(1, (os.cpu_count() or 2) - 2)
     state(phase="playing", opponent=Path(baseline).stem, deals=int(deals), workers=workers, progress=str(scratch / "duel.jsonl"))
     with open(out / "duel.log", "w") as log:
-        code = boxed(referee_command(folder, game, baseline, candidate, seed, deals, workers, scratch / "duel.jsonl", settings.get("args", ())),
+        code = boxed(referee_command(folder, game, baseline, candidate, seed, deals, workers, scratch / "duel.jsonl", (*settings.get("args", ()), *extra)),
                      KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600)
     if code != 0:
         state(phase=f"duel failed ({code}); see {out}/duel.log")
@@ -278,6 +278,8 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None):
     result = json.loads(subprocess.run(list(map(str, cmd)), cwd=KIT, check=True, capture_output=True, text=True).stdout)
     for side in ("candidate", "baseline"):
         result[f"{side}_over_time"] = sum(r["over_target"][side] for r in rows)
+        moves = sum(r["decisions"][side] for r in rows)
+        result[f"{side}_ms_per_move"] = round(1000 * sum(r["seconds"][side] for r in rows) / max(moves, 1), 2)
     result["core_hours"] = round(sum(sum(r["seconds"].values()) for r in rows) / 3600, 2)
     if result["faults"]["baseline"] > len(rows):  # an opponent that is not really playing makes any score worthless
         state(phase=f"grading failed: {Path(baseline).stem} forfeited {result['faults']['baseline']} moves; see {out}/duel.jsonl")
@@ -305,7 +307,23 @@ def grade(name, seed, deals):
         result = duel(task, side, folder / settings["baseline"], seed, deals, out, claim)
         if "unseen" in settings:
             unseen(task, side, int(seed) + 10**7, deals, out, result)
+        if settings.get("equal_time"):
+            equal_time(task, side, folder / settings["baseline"], seed, deals, out, result, result)
     state(phase="graded", score=str(out / "score.json"))
+
+
+def equal_time(task, candidate, opponent, seed, deals, out, match, result):
+    """The same games again, asking the bot to think no longer per move than this opponent did in ``match``.
+
+    The bot has to follow MOVE_SECONDS itself, so the times are reported: without kept_pace, the score is not
+    an equal-time one."""
+    pace = match["baseline_ms_per_move"]
+    score = duel(task, candidate, opponent, seed, deals, out / "equal_time", extra=("--pace", pace / 1000))
+    result["equal_time"] = {"opponent": Path(opponent).stem, "mean": score["mean"], "ci95": score["ci95"], "faults": score["faults"],
+                            "ms_asked": pace, "candidate_ms_per_move": score["candidate_ms_per_move"],
+                            "baseline_ms_per_move": score["baseline_ms_per_move"],
+                            "kept_pace": score["candidate_ms_per_move"] <= 1.25 * pace + 0.5}
+    (out / "score.json").write_text(json.dumps(result, indent=1))
 
 
 def clean_copy(work, start, only):
@@ -356,6 +374,8 @@ def ladder(task, candidate, seed, deals, out, claim):
         (out / "score.json").write_text(json.dumps(result, indent=1))
         if high < 0:
             break
+    if settings.get("equal_time") and (best := result["highest_beaten"]):
+        equal_time(task, candidate, folder / settings["ladder"] / f"{best}.json", seed, deals, out, result["rungs"][best], result)
     if ratings:
         cmd = [sys.executable, "-m", "rleval.elo", folder / ratings, *(f"{n}={out}/ladder/{n}/duel.jsonl" for n in result["rungs"])]
         result["rating"] = json.loads(subprocess.run(list(map(str, cmd)), cwd=KIT, check=True, capture_output=True, text=True).stdout)

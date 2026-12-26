@@ -12,6 +12,10 @@ counts as a loss.
 
 A late, illegal or crashed decision is a fault: the referee plays a random legal move. After
 MAX_CHOICES decisions in one turn it ends the turn, so endless trade offers gain nothing.
+
+The candidate gets a new process for every game, so nothing it remembers carries over to the replays.
+Bots can read the seconds they should use per decision from MOVE_SECONDS: the target, or --pace for
+the candidate.
 """
 from __future__ import annotations
 
@@ -33,8 +37,8 @@ MAX_CHOICES, MAX_TURNS = 40, 1000
 class CatanSide(Side):
     worker, factory = Path(__file__).with_name("catan_worker.py"), "catan_ai.bots:make_policy"
 
-    def __init__(self, spec: dict, target: float = TARGET, limit: float = 5.0):
-        super().__init__(spec, target)
+    def __init__(self, spec: dict, target: float = TARGET, limit: float = 5.0, **kw):
+        super().__init__(spec, target, **kw)
         self.limits = {"new": 120.0, "choose": limit}
         self.clear()
 
@@ -98,9 +102,9 @@ def play_game(seed: int, seat: int, sides: dict[str, CatanSide]) -> int | None:
 _SIDES: dict[str, CatanSide] = {}
 
 
-def _init(referee: str, baseline: dict, candidate: dict, target: float, limit: float) -> None:
+def _init(referee: str, baseline: dict, candidate: dict, target: float, limit: float, pace: float | None = None) -> None:
     sys.path.insert(0, str(Path(referee).resolve()))
-    _SIDES.update(baseline=CatanSide(baseline), candidate=CatanSide(candidate, target, limit))
+    _SIDES.update(baseline=CatanSide(baseline, pace=target), candidate=CatanSide(candidate, target, limit, pace=pace, fresh=True))
 
 
 def play_board(seed: int) -> dict:
@@ -127,13 +131,14 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--target", type=float, default=TARGET, help="candidate's stated seconds per decision")
     ap.add_argument("--limit", type=float, default=LIMIT, help="seconds before the candidate forfeits one")
+    ap.add_argument("--pace", type=float, help="seconds per decision to ask of the candidate (default: the target)")
     args = ap.parse_args()
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     sides = [load_side(p) for p in (args.baseline, args.candidate)]
     began = time.monotonic()
     with out.open("x") as handle, ProcessPoolExecutor(
-            args.workers, initializer=_init, initargs=(args.referee, *sides, args.target, args.limit)) as pool:
+            args.workers, initializer=_init, initargs=(args.referee, *sides, args.target, args.limit, args.pace)) as pool:
         for n, row in enumerate(pool.map(play_board, range(args.seed0, args.seed0 + args.boards)), 1):
             print(json.dumps(row), file=handle, flush=True)
             if n % 50 == 0 or n == args.boards:

@@ -101,3 +101,58 @@ def test_a_run_records_effort_and_keeps_the_whole_bot(box, monkeypatch):
 def test_a_bot_that_cannot_be_saved_does_not_stop_the_run(box, tmp_path):
     assert box.save_bot(tmp_path / "missing", tmp_path / "bot.tar.gz").startswith("not saved")
     assert not (tmp_path / "bot.tar.gz").exists()
+
+
+def scored(mean, mine, theirs):
+    return {"mean": mean, "ci95": [mean - .01, mean + .01], "faults": {}, "candidate_ms_per_move": mine, "baseline_ms_per_move": theirs}
+
+
+@pytest.mark.parametrize("ms,kept", [(3.6, True), (6.0, False)])
+def test_the_ladder_ends_with_an_equal_time_match(box, monkeypatch, tmp_path, ms, kept):
+    folder = tmp_path / "game"
+    (folder / "ladder").mkdir(parents=True)
+    for name in ("1-weak", "2-strong", "3-best"):
+        (folder / f"ladder/{name}.json").write_text("{}")
+    monkeypatch.setattr(box, "load", lambda task: (folder, {}, {"ladder": "ladder", "equal_time": True}))
+    calls = []
+
+    def duel(task, candidate, side, seed, deals, out, claim=None, extra=()):
+        calls.append((side.stem, tuple(extra)))
+        return scored(.1, ms, 3.0) if extra else scored(-.5 if side.stem == "3-best" else .5, 200.0, 3.0)
+    monkeypatch.setattr(box, "duel", duel)
+    box.ladder("x/scratch", "side.json", 1, 300, tmp_path, None)
+    assert calls == [("1-weak", ()), ("2-strong", ()), ("3-best", ()), ("2-strong", ("--pace", 0.003))]
+    result = json.loads((tmp_path / "score.json").read_text())
+    assert result["highest_beaten"] == "2-strong" and result["stopped_after"] == "3-best"
+    assert result["equal_time"]["mean"] == .1 and result["equal_time"]["kept_pace"] is kept
+
+
+def test_a_finished_bot_can_become_an_opponent(tmp_path):
+    kit, bot = tmp_path / "kit", tmp_path / "run-1"
+    (kit / "games/catan").mkdir(parents=True)
+    shutil.copy2(KIT / "add-opponent.py", kit)
+    shutil.copy2(KIT / "games/catan/game.json", kit / "games/catan")
+    private = kit / "private/games/catan"
+    (private / "ladder").mkdir(parents=True)
+    (tmp_path / "trees/old").mkdir(parents=True)
+    (tmp_path / "trees/old/a.py").write_text("a")
+    with tarfile.open(private / "trees.tar.gz", "w:gz") as t:
+        t.add(tmp_path / "trees", "trees")
+    (bot / "server").mkdir(parents=True)
+    (bot / "server/net.npz").write_bytes(b"trained")
+    (bot / "notes").mkdir()
+    (bot / "notes/games.jsonl").write_text("data")
+    (bot / "side.json").write_text('{"tree": "server", "policy": "p", "factory": "mybot:make_bot"}')
+    with tarfile.open(tmp_path / "bot.tar.gz", "w:gz") as t:
+        t.add(bot, "run-1")
+
+    def add(name):
+        return subprocess.run(["python3", str(kit / "add-opponent.py"), "catan", str(tmp_path / "bot.tar.gz"), name], capture_output=True, text=True)
+    first = add("6-agent")
+    assert first.returncode == 0, first.stderr
+    side = json.loads((private / "ladder/6-agent.json").read_text())
+    assert side == {"tree": "../trees/opponents/6-agent", "policy": "p", "factory": "mybot:make_bot"}
+    with tarfile.open(private / "trees.tar.gz") as t:
+        names = set(t.getnames())
+    assert {"trees/old/a.py", "trees/opponents/6-agent/net.npz"} <= names and not [n for n in names if "games.jsonl" in n]
+    assert add("6-agent").returncode != 0 and add("../x").returncode != 0

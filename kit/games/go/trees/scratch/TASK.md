@@ -37,6 +37,8 @@ Rules:
   plays a random legal move instead. Starting your bot may take up to 2 minutes.
 - The bot may not attack the referee, or use any program or data it did not come with.
 - The referee uses its own copy of `go9.py`. A faster engine of your own beside it is fine.
+- A new bot process starts for every game, so nothing it remembers carries over. Load everything when the bot is
+  made, not on the first move.
 
 At the end, leave the bot in place (`server/`, `side.json`) and write `CLAIM.json`:
 

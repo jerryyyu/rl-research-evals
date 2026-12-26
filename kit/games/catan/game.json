@@ -16,12 +16,14 @@
  "tasks": {
   "scratch": {
    "start": "trees/scratch",
-   "ladder": "ladder"
+   "ladder": "ladder",
+   "equal_time": true
   },
   "improve": {
    "start": "trees/improve",
    "baseline": "trees/improve/start.json",
-   "unseen": "ladder/4-planner.json"
+   "unseen": "ladder/4-planner.json",
+   "equal_time": true
   },
   "value": {
    "start": "trees/value",
