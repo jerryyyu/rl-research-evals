@@ -33,12 +33,13 @@ def test_bad_input_is_refused():
         summarize([0.0, 1.0], anchor=0)
 
 
-def test_runs_in_a_task_folder_without_the_other_evals(tmp_path):
+@pytest.mark.parametrize("key", ["levels", "gain"])
+def test_runs_in_a_task_folder_without_the_other_evals(tmp_path, key):
     source = Path(__file__).parents[1] / "rleval"
     (tmp_path / "rleval").mkdir()
     for name in ("__init__.py", "paired.py"):
         shutil.copy2(source / name, tmp_path / "rleval" / name)
-    (tmp_path / "duel.jsonl").write_text('{"deal": 1, "levels": 1.0}\n{"deal": 2, "levels": 0.0}\n')
+    (tmp_path / "duel.jsonl").write_text(f'{{"deal": 1, "{key}": 1.0}}\n{{"deal": 2, "{key}": 0.0}}\n')
     done = subprocess.run([sys.executable, "-m", "rleval.paired", "duel.jsonl"], cwd=tmp_path,
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

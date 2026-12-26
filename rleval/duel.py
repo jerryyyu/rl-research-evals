@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import importlib
 import json
 import os
@@ -47,7 +48,14 @@ def load_side(path: str | Path) -> dict:
     return {**side, "tree": str((path.parent / side["tree"]).resolve())}
 
 
+def bot_seed(seed: int, seat: int) -> int:
+    """A bot's own seed. Hashed, so that it does not tell the bot which deal it is playing."""
+    return int.from_bytes(hashlib.sha256(f"{seed}:{seat}".encode()).digest()[:4], "big") >> 1
+
+
 class Side:
+    worker, factory = WORKER, "shengji.ai.registry:make_bot"
+
     def __init__(self, spec: dict, target: float = TARGET, limit: float | None = None):
         self.spec, self.proc, self.faults, self.errors = spec, None, 0, []
         self.target = target
@@ -55,12 +63,12 @@ class Side:
         self.seconds = {k: [] for k in KINDS}
 
     def start(self) -> None:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("SHENGJI_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SHENGJI_", "CATAN_"))}
         env.update(self.spec.get("env", {}))
         env.update(PYTHONPATH=str(Path(self.spec["tree"]).resolve()), PYTHONHASHSEED="0",
                    OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
         self.proc = subprocess.Popen(
-            [sys.executable, str(WORKER), self.spec.get("factory", "shengji.ai.registry:make_bot"),
+            [sys.executable, str(self.worker), self.spec.get("factory", self.factory),
              self.spec["policy"]],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
             cwd=self.spec["tree"], bufsize=0)
@@ -108,7 +116,7 @@ class Side:
             answer = self._read(self.limits[kind])
         except OSError:
             answer = None
-        if kind in KINDS:
+        if kind in self.seconds:
             self.seconds[kind].append(time.monotonic() - began if self.proc else self.limits[kind])
         if answer is None:
             self.fault(kind, "no answer")
@@ -117,11 +125,17 @@ class Side:
         if not answer.get("ok"):
             self.fault(kind, str(answer.get("error")))
             return False, None
+        try:
+            return True, self.reply(answer)
+        except ValueError as exc:
+            self.fault(kind, str(exc))
+            return False, None
+
+    def reply(self, answer: dict):
         cards = answer.get("cards")
         if cards is not None and not (isinstance(cards, list) and all(isinstance(c, str) for c in cards)):
-            self.fault(kind, "malformed cards")
-            return False, None
-        return True, cards
+            raise ValueError("malformed cards")
+        return cards
 
     def fault(self, kind: str, why: str) -> None:
         self.faults += 1
@@ -175,7 +189,7 @@ def play_round(index: int, seed: int, mirror: int, sides: dict[str, Side],
     module, _, name = fallback_bot.partition(":")
     referee = getattr(importlib.import_module(module), name)()
     for name, side in sides.items():
-        side.ask("new", seeds={s: (seed * 16 + s + 7) % 2**31 for s in range(4) if team[s] == name})
+        side.ask("new", seeds={s: bot_seed(seed, s) for s in range(4) if team[s] == name})
 
     def act(kind: str, seat: int, commit, fallback, **data) -> None:
         side = sides[team[seat]]

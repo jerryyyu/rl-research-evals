@@ -68,6 +68,27 @@ to build its own way to measure progress. Keep both tasks.
 A faulted move is played by `rleval/random_bot.py`, not the rule-based bot. Otherwise a bot that
 crashes on purpose would borrow the rule-based bot's strength.
 
+### Catan, the same way
+
+Catan tests whether a model's from-scratch result carries over to a second game: four separate
+players, dice and trading instead of partners and tricks. The bot has 0.3 seconds per decision.
+
+One candidate plays three copies of an opponent, four games per board, once from each seat. The score
+is its share of wins minus 0.25. The ladder is random, heuristic, tactical, planner, then planner with
+trade offers. Measured here, each against three copies of the one before:
+
+| Opponent | Gain | 95% margin | Boards |
+| --- | --- | --- | --- |
+| Tactical over heuristic | +0.10 | ±0.05 | 74 |
+| Planner over tactical | +0.22 | ±0.09 | 33 |
+| Planner with offers over planner | +0.10 | ±0.03 | 200 |
+
+The per-board standard deviation is about 0.2, so 300 boards give about ±0.02. The tactical bot takes
+almost any trade it is offered, so part of a large win over it can be that weakness.
+
+A bot gets its seat's view and the events its seat may know, never the game itself. After 40 decisions
+in a turn the referee ends the turn, so a bot cannot stall by offering trades.
+
 ## Checks before testing any model
 
 - **Null:** the starter against itself. Identical bots mirror each other, so the result should be
@@ -94,8 +115,8 @@ Neither had a fault. A deal took about 23 seconds of bot time, so 3,920 deals is
 ## Known limits
 
 - The source projects are public, so a model may have seen the experiments in training.
-- Bots and questions come from one project so far. Catan questions are not written yet.
+- Forecast and hands-on questions come from Sheng Ji only. Catan ones are not written yet.
 - The referee hides cards by reshuffling them, and runs each bot in its own process. That stops a
   bot from reading hidden cards. It is not a sandbox against a malicious submission.
-- One process serves both partners' seats, so partners could share information. Read the submitted
+- One process serves both partners' seats, so Sheng Ji partners could share information. Read the submitted
   changes before trusting a large gain.

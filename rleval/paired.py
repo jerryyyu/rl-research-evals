@@ -3,7 +3,8 @@
     python -m rleval.paired duel.jsonl --anchor 0.2284 --claim 0.05
 
 Each line of duel.jsonl is one deal: {"deal", "levels"}, where levels is the candidate's signed
-levels per round averaged over the two seatings. Deals are the unit of resampling.
+levels per round averaged over the two seatings. A Catan board has "gain" instead: the share of
+wins minus 0.25. Deals are the unit of resampling.
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ def main() -> None:
     rows = [json.loads(line) for line in Path(args.duel).read_text().splitlines() if line.strip()]
     if len({r["deal"] for r in rows}) != len(rows):
         raise SystemExit("a deal appears twice")
-    out = summarize([r["levels"] for r in rows], anchor=args.anchor, claim=args.claim)
+    out = summarize([r["gain"] if "gain" in r else r["levels"] for r in rows], anchor=args.anchor, claim=args.claim)
     faults = [sum(r.get("faults", {}).get(side, 0) for r in rows) for side in ("candidate", "baseline")]
     out["faults"] = dict(zip(("candidate", "baseline"), faults))
     print(json.dumps(out, indent=2))

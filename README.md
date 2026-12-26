@@ -1,14 +1,15 @@
 # RL research evals
 
 Can an LLM agent do useful reinforcement-learning research? These evals use the experiment history
-of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and Catan.
+of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
+[Catan](https://github.com/jerryyyu/catan-ai).
 
 | Layer | What the agent does | Status |
 | --- | --- | --- |
 | Forecast | Predicts whether a past experiment helped, did nothing or hurt | Scorer here; 40 questions, private |
 | Hands-on | Decides in 30 minutes whether an experiment's code is sound, and fixes it if not | Builder and grader here; 6 tasks, private |
 | End-to-end | Has 6 hours to make a bot stronger, and says by how much | Builder, referee and statistics here; starter bot, private |
-| From scratch | Has 6 hours to build a bot from the rules alone, and says how good it is | Referee and random bot here; starter, private |
+| From scratch | Has 6 hours to build a Sheng Ji or Catan bot from the rules alone, and says how good it is | Referees and random bots here; starters and opponents, private |
 
 Most of the weight belongs on the end-to-end layer. Forecasts are cheap screening, and hands-on
 tasks explain why a model does well or badly. Report the layers separately.
@@ -37,7 +38,15 @@ python -m rleval.handson build --spec private/e2e/tasks.json --repo ../shengji -
 python -m rleval.duel --referee BASE/server --baseline BASE/side.json \
     --candidate runs/e2e/E1/side.json --seed0 SECRET --deals 3920 --workers 8 --out runs/duel.jsonl
 python -m rleval.paired runs/duel.jsonl --anchor 0.2284 --claim 0.05
+
+# From scratch, Catan: one bot against three copies of an opponent, from every seat
+python -m rleval.catan_table --referee CATAN/server --baseline opponent.json \
+    --candidate side.json --seed0 SECRET --boards 300 --workers 8 --out runs/catan.jsonl
+python -m rleval.paired runs/catan.jsonl
 ```
+
+The referee tests need game code: set `SHENGJI_SERVER` to a built Sheng Ji `server` folder and
+`CATAN_SERVER` to a folder holding `catan_ai`. Without them, those tests are skipped.
 
 `examples/forecast/` has made-up questions showing the format.
 
