@@ -10,7 +10,8 @@ VERSION = "0.180.0"
 LOGIN = Path("/root/codex/auth.json")
 HOSTS = {"chatgpt": "chatgpt.com:443,auth.openai.com:443", "apikey": "api.openai.com:443"}
 # Dollars per million tokens: input, cached input, output. Standard short-context API prices from
-# https://developers.openai.com/api/docs/pricing/ on December 26, 2026. Long requests and cache writes cost more.
+# https://developers.openai.com/api/docs/pricing/ on December 26, 2026. A request with more than LONG input tokens costs
+# twice as much for input and 1.5 times for output. Cache writes cost more too, and are not counted.
 RATES = {"gpt-6.3-astra": (8, .40, 40), "gpt-6.2-sol": (2, .10, 10), "gpt-6.1-terra": (1, .05, 5), "gpt-6-luna": (.10, .01, .50)}
 FLAGS = ("--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
          "--dangerously-bypass-approvals-and-sandbox",  # the box is the sandbox
@@ -18,6 +19,7 @@ FLAGS = ("--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-ru
 SETTINGS = ("mcp_servers={}", "analytics.enabled=false", "feedback.enabled=false", "check_for_update_on_startup=false",
             "features.plugins=false", "features.apps=false", 'cli_auth_credentials_store="file"',
             "features.multi_agent=false", "features.multi_agent_v2=false")
+LONG = 272_000
 COUNTS = ("input_tokens", "cached_input_tokens", "output_tokens")
 
 
@@ -74,35 +76,82 @@ def thread(log):
     return next((r["thread_id"] for r in rows(log) if r.get("type") == "thread.started"), None) if Path(log).exists() else None
 
 
-def usage(log, home):
-    """Tokens so far. The log has totals only when a turn ends, so also read the session file, which Codex updates after
-    every model request. Both count from the start of the conversation, also after a resume; take the higher one."""
-    done = dict.fromkeys(COUNTS, 0)
-    if Path(log).exists():
-        for row in rows(log):
-            if row.get("type") == "turn.completed":
-                for k in COUNTS:
-                    done[k] = max(done[k], (row.get("usage") or {}).get(k) or 0)
-    threads = {}
-    for path in (Path(home) / "home/.codex/sessions").rglob("rollout-*.jsonl"):
-        if path.is_symlink() or not path.is_file():
-            continue
-        top = threads.setdefault(path.stem[-36:], dict.fromkeys(COUNTS, 0))  # the name ends with the thread's id
+class Meter:
+    """The tokens and estimated cost of one run so far. It only goes up, even if the agent deletes Codex's session files.
+
+    Codex adds its running totals to a session file after every model request. The step between two totals is one request,
+    which is what decides between short and long prices. The log has a total only when a turn ends: it is the fallback.
+    Totals count from the start of the conversation, also after a resume. Each file is read from where the last look ended."""
+
+    def __init__(self, model, log, home):
+        self.model, self.log, self.home = model, Path(log), Path(home)
+        self.seen, self.threads, self.turns, self.dollars = {}, {}, dict.fromkeys(COUNTS, 0), 0.0
+
+    def new(self, path):
+        """The complete lines added since the last look."""
         try:
-            for row in rows(path):
-                data = row.get("payload")
-                if isinstance(data, dict) and data.get("type") == "token_count":
-                    total = (data.get("info") or {}).get("total_token_usage") or {}
-                    top.update({k: max(top[k], total.get(k) or 0) for k in COUNTS})
-        except (OSError, AttributeError, TypeError):  # moved while being read, or not written by Codex
-            continue
-    live = {k: sum(t[k] for t in threads.values()) for k in COUNTS}
-    return max(done, live, key=lambda u: (u["input_tokens"], u["output_tokens"]))
+            if path.is_symlink() or not path.is_file():
+                return
+            start = self.seen.get(path, 0)
+            with open(path, "rb") as f:
+                if f.seek(0, 2) < start:
+                    start = 0
+                f.seek(start)
+                for line in f:
+                    if not line.endswith(b"\n"):
+                        break
+                    start += len(line)
+                    if b"token_count" in line or b"turn.completed" in line:
+                        try:
+                            yield json.loads(line)
+                        except ValueError:
+                            pass
+            self.seen[path] = start
+        except OSError:  # moved while being read
+            return
+
+    def look(self):
+        for row in self.new(self.log):
+            if total := counts(row, "turn.completed", "usage"):
+                self.turns = {k: max(self.turns[k], total[k]) for k in COUNTS}
+        for path in (self.home / "home/.codex/sessions").rglob("rollout-*.jsonl"):
+            for row in self.new(path):
+                total = counts(row.get("payload") if isinstance(row, dict) else None, "token_count", "info", "total_token_usage")
+                if not total:
+                    continue
+                old = self.threads.setdefault(path.stem[-36:], dict.fromkeys(COUNTS, 0))  # the name ends with the thread's id
+                step = {k: max(0, total[k] - old[k]) for k in COUNTS}
+                self.dollars += price(self.model, step)
+                old.update({k: old[k] + step[k] for k in COUNTS})
+        return self
+
+    def tokens(self):
+        live = {k: sum(t[k] for t in self.threads.values()) for k in COUNTS}
+        return max(self.turns, live, key=lambda u: (u["input_tokens"], u["output_tokens"]))
+
+    def cost(self):
+        return max(self.dollars, price(self.model, self.turns, short=True))
 
 
-def cost(model, used):
+def counts(row, kind, *keys):
+    """The three token counts in a row of this kind, or None if it isn't one Codex would write."""
+    if not isinstance(row, dict) or row.get("type") != kind:
+        return None
+    for key in keys:
+        row = row.get(key)
+        if not isinstance(row, dict):
+            return None
+    found = {k: row.get(k, 0) for k in COUNTS}
+    return found if all(type(v) is int and v >= 0 for v in found.values()) else None
+
+
+def price(model, used, short=False):
+    """Dollars for one request, or for a whole run at short prices."""
     new, cached, out = RATES[model]
-    return ((used["input_tokens"] - used["cached_input_tokens"]) * new + used["cached_input_tokens"] * cached + used["output_tokens"] * out) / 1e6
+    if used["input_tokens"] > LONG and not short:
+        new, cached, out = 2 * new, 2 * cached, 1.5 * out
+    kept = min(used["cached_input_tokens"], used["input_tokens"])
+    return ((used["input_tokens"] - kept) * new + kept * cached + used["output_tokens"] * out) / 1e6
 
 
 def lend(home, owned):

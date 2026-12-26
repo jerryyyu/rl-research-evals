@@ -47,7 +47,9 @@ def sh(cmd, **kw):
 def state(**kw):
     old = json.loads(STATE.read_text()) if STATE.exists() else {}
     old.update(kw)
-    STATE.write_text(json.dumps(old, indent=1))
+    new = STATE.with_suffix(".new")
+    new.write_text(json.dumps(old, indent=1))
+    new.replace(STATE)  # so status never reads half a file
 
 
 def compile_bot(server):
@@ -222,14 +224,18 @@ def run(model, hours, budget, task_name, effort, papers=None):
     clock = subprocess.run([sys.executable, str(CLOCK), "settings"], check=True, capture_output=True, text=True).stdout.strip()
     state(phase="running", name=name, task=task_name, model=model, effort=effort, started=start, ends=end, budget=budget, spent=0)
     why = "time up"
-    short = top = 0
+    short = 0
+    meter = codex.Meter(model, log, home) if gpt else None
 
     def bill():
-        nonlocal top
-        if gpt:  # never falls, even if the agent deletes Codex's session files
-            top = max(top, codex.cost(model, codex.usage(log, home)))
-            return top
+        if gpt:
+            return meter.look().cost()
         return spent(log) if log.exists() else 0
+
+    def over():
+        cost = bill()
+        state(spent=round(cost, 2))
+        return "budget spent" if cost >= budget else None
 
     while (left := end - time.time()) > 30:
         money = budget - bill()
@@ -252,7 +258,7 @@ def run(model, hours, budget, task_name, effort, papers=None):
             try:
                 with open(log, "a") as f:
                     code = boxed(codex.command(model, effort, prompt, clock, thread), work, env, f, left, gate=codex.HOSTS[codex.kind()],
-                                 home=home, watch=lambda: "budget spent" if bill() >= budget else None)
+                                 home=home, watch=over)
             finally:
                 codex.take_back(home)
                 known |= set(codex.secrets(codex.LOGIN.read_text()))
@@ -264,6 +270,9 @@ def run(model, hours, budget, task_name, effort, papers=None):
                               "--output-format", "stream-json", "--verbose"], work, env, f, left, gate=True, home=home)
         turn += 1
         state(spent=round(bill(), 2), turns=turn)
+        if code in ("time up", "budget spent"):  # cut off, even if it had already claimed a result
+            why = code
+            break
         if (work / "CLAIM.json").exists():
             why = "finished"
             break
@@ -279,10 +288,10 @@ def run(model, hours, budget, task_name, effort, papers=None):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "effort": effort, "hours": float(hours), "ended": why, "turns": turn,
+    info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "effort": effort, "hours": float(hours), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     if gpt:
-        info |= {"agent": f"codex {codex.VERSION}", "login": codex.kind(), "tokens": codex.usage(log, home),
+        info |= {"agent": f"codex {codex.VERSION}", "login": codex.kind(), "tokens": meter.tokens(),
                  "budget_usd": budget, "spent_is": "estimate at standard API prices"}
     (out / "run.json").write_text(json.dumps(info, indent=1))
     state(phase="run over", ended=why)
@@ -449,8 +458,6 @@ def status():
         s["minutes_left"] = round((s["ends"] - time.time()) / 60)
         log = OUT / s["name"] / "agent.jsonl"
         last = codex.last_words(log) if codex.mine(s["model"]) else ""
-        if codex.mine(s["model"]):
-            s["spent"] = round(codex.cost(s["model"], codex.usage(log, SRV / "home" / s["name"])), 2)
         for line in open(log, errors="replace") if log.exists() else []:
             if '"type":"assistant"' in line:
                 try:

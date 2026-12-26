@@ -36,18 +36,24 @@ up)
   for _ in $(seq 30); do on true >/dev/null 2>&1 && break; sleep 5; done
   on true
   auth=$(mktemp); trap 'rm -f "$auth"' EXIT; chmod 600 "$auth"
-  if [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" > "$auth"
+  if [ -n "${CODEX_ONLY:-}" ]; then :   # no Claude key on this machine, even if one is set here
+  elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" > "$auth"
   elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" > "$auth"; fi
   put "$auth" /root/auth.env 0600
   kit=$(mktemp); COPYFILE_DISABLE=1 tar czf "$kit" --exclude anchors --exclude engines --exclude __pycache__ box games $([ -d private ] && echo private) -C .. rleval; put "$kit" /root/kit.tar.gz; rm -f "$kit"
   on sh -c "'mkdir -p /opt/kit && tar xzf /root/kit.tar.gz -C /opt/kit'"
   box setup
   echo "Ready. The machine is billing now and stops itself in $MAX_HOURS hours." ;;
-login)    # login   installs Codex and logs it in, for gpt- models: OPENAI_API_KEY if set, or your ChatGPT plan
+login)    # login [key]   installs Codex and logs it in, for gpt- models: your ChatGPT plan, or OPENAI_API_KEY with key
+  case "${2:-}" in
+    "") ;;
+    key) [ -n "${OPENAI_API_KEY:-}" ] || { echo "Set OPENAI_API_KEY first."; exit 1; } ;;
+    *) echo "login, or login key"; exit 1 ;;
+  esac
   box codex-setup
   on install -d -m 0700 /root/codex
   codex="env HOME=/root CODEX_HOME=/root/codex codex login -c cli_auth_credentials_store=file"
-  if [ -n "${OPENAI_API_KEY:-}" ]; then
+  if [ "${2:-}" = key ]; then
     auth=$(mktemp); trap 'rm -f "$auth"' EXIT; chmod 600 "$auth"; echo "$OPENAI_API_KEY" > "$auth"
     put "$auth" /root/openai.key 0600
     on sh -c "'$codex --with-api-key < /root/openai.key; code=\$?; rm -f /root/openai.key; exit \$code'"

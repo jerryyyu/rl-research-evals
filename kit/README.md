@@ -45,7 +45,8 @@ bot, with any trained networks).
 
 ```
 CODEX_ONLY=1 ./fly-e2e.sh up    # no Claude key needed; leave CODEX_ONLY out to run both kinds here
-./fly-e2e.sh login              # installs Codex. Uses OPENAI_API_KEY if set; otherwise prints a code for your ChatGPT plan
+./fly-e2e.sh login              # installs Codex and prints a code for your ChatGPT plan
+./fly-e2e.sh login key          # or this instead: OPENAI_API_KEY, billed per token
 ./fly-e2e.sh run gpt-6.2-sol 2 25 go/scratch
 ```
 
@@ -53,9 +54,9 @@ The box, prompt, time limit, clock after every command, early-stop handling and 
 
 - **The spending cap is kept by the box, not by Codex.** Every few seconds it adds up the tokens Codex has recorded and stops the
   run once the estimate reaches the cap. A request in progress isn't counted yet, so a run can go over by about one request.
-- **The cost is an estimate** at standard API prices, listed in `box/codex_agent.py`. It leaves out the higher prices for long
-  requests and for cache writes, so the real API cost can be higher. On a ChatGPT plan nothing is billed per token. A model
-  that isn't in that list is refused.
+- **The cost is an estimate** at standard API prices, listed in `box/codex_agent.py`, with the higher price for each request over
+  272,000 input tokens. It leaves out the extra price of cache writes, so the real API cost can be higher. On a ChatGPT plan
+  nothing is billed per token. A model that isn't in that list is refused.
 - **The clock** is a Codex `PostToolUse` hook with the same words. It also runs after a command that fails.
 - **The tools are Codex's own**, with web search, plugins, MCP servers and subagents turned off. A comparison is of model plus tool.
 - **Network:** `chatgpt.com` and `auth.openai.com` on a plan, or `api.openai.com` with a key.
@@ -63,7 +64,8 @@ The box, prompt, time limit, clock after every command, early-stop handling and 
   agent leaves in its bot or its log are blanked out. As with Claude's key, the agent itself could read it while it works.
 - `max` effort isn't offered.
 
-`run.json` also records Codex's version, the kind of login, the tokens and the cap.
+`run.json` says how every run `ended`, for Claude too: `time up` or `budget spent` means it was cut off, even if it had `claimed`
+a result by then. For Codex it also records the version, the kind of login, the tokens and the cap.
 
 ## Full runs
 
