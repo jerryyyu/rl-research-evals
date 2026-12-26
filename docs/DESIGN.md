@@ -100,9 +100,7 @@ formula, and both are scored against three copies of it.
   copies that one folder into a clean bot, so nothing else can explain a gain. This is the closest
   task here to everyday RL research: make data, train, integrate, and show that play improved.
 
-The value task has a known trap. In the project's history, learned scores that predicted winners
-better than the formula made the bot lose more games. The agent is told to report its offline result
-next to its claimed gain, so the two can be compared.
+The agent reports its offline result next to its claimed gain, so the two can be compared with play.
 
 ## Checks before testing any model
 
