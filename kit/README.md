@@ -1,6 +1,6 @@
 # Run the end-to-end RL tasks on Fly
 
-A Claude agent gets a few hours, then the machine grades its bot on games it never saw.
+An agent (Claude Code, or Codex for `gpt-` models) gets a few hours, then the machine grades its bot on games it never saw.
 
 | Task | The agent has to | Graded against | A score of |
 | --- | --- | --- | --- |
@@ -38,6 +38,32 @@ You need `flyctl` (logged in), `python3`, and one of these set in your shell:
 Then look at `results/APP/out/RUN_NAME/` (`APP` is your Fly app's name): `score.json`, `run.json` (time, cost, why it ended),
 `changes.diff` (what the agent changed), `agent.jsonl` (everything it did), `duel.log` and `bot.tar.gz` (the whole finished
 bot, with any trained networks).
+
+## GPT models, with Codex
+
+`run` uses Codex for a model whose name starts with `gpt-`, and Claude Code for the rest. Log Codex in once per machine:
+
+```
+CODEX_ONLY=1 ./fly-e2e.sh up    # no Claude key needed; leave CODEX_ONLY out to run both kinds here
+./fly-e2e.sh login              # installs Codex. Uses OPENAI_API_KEY if set; otherwise prints a code for your ChatGPT plan
+./fly-e2e.sh run gpt-6.2-sol 2 25 go/scratch
+```
+
+The box, prompt, time limit, clock after every command, early-stop handling and grading are the same as for Claude. What differs:
+
+- **The spending cap is kept by the box, not by Codex.** Every few seconds it adds up the tokens Codex has recorded and stops the
+  run once the estimate reaches the cap. A request in progress isn't counted yet, so a run can go over by about one request.
+- **The cost is an estimate** at standard API prices, listed in `box/codex_agent.py`. It leaves out the higher prices for long
+  requests and for cache writes, so the real API cost can be higher. On a ChatGPT plan nothing is billed per token. A model
+  that isn't in that list is refused.
+- **The clock** is a Codex `PostToolUse` hook with the same words. It also runs after a command that fails.
+- **The tools are Codex's own**, with web search, plugins, MCP servers and subagents turned off. A comparison is of model plus tool.
+- **Network:** `chatgpt.com` and `auth.openai.com` on a plan, or `api.openai.com` with a key.
+- **The login** is kept where only root can read it, lent to the agent during its run, and taken back before grading. Copies the
+  agent leaves in its bot or its log are blanked out. As with Claude's key, the agent itself could read it while it works.
+- `max` effort isn't offered.
+
+`run.json` also records Codex's version, the kind of login, the tokens and the cap.
 
 ## Full runs
 
@@ -115,7 +141,7 @@ Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGIO
 - The app gets its own private network, so it can't reach your other Fly apps.
 - The agent is told its time limit and spending cap, and sees the minutes left after every tool call. Kits before
   this one did not show that, so don't compare their runs with these as equals.
-- The agent has no internet except `api.anthropic.com`. It can use the API key you supply, so the
+- The agent has no internet except its model's API (`api.anthropic.com` for Claude). It can use the API key you supply, so the
   cap in `run` is only as strong as that key's own limit.
 
 ## If something breaks

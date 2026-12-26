@@ -5,6 +5,9 @@ setup | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS
 import fcntl, json, os, shutil, subprocess, sys, tarfile, time, uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import codex_agent as codex  # noqa: E402
+
 KIT, SRV = Path("/opt/kit"), Path("/srv")
 GAMES, OUT, STATE = KIT / "games", SRV / "out", SRV / "state.json"
 REFEREE = ("__init__", "duel", "paired")  # what every game needs; game.json names the rest
@@ -122,9 +125,10 @@ def referee_command(folder, game, baseline, candidate, seed, count, workers, out
                           "--seed0", seed, game["count"], count, "--workers", workers, "--out", out, *extra]))
 
 
-def boxed(cmd, cwd, env, log, limit, gate=False, home=None):
+def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
     """Run as an unprivileged user in fresh process and network namespaces. Everything the command
-    started dies with it. With gate, the model API is reachable; without it, nothing is.
+    started dies with it. With gate, the model API is reachable; without it, nothing is. A gate given as text names
+    the hosts to allow. watch is called every few seconds, and ends the command by returning a reason.
 
     With home (an agent's run), cwd appears as /mnt/bot and home holds its HOME and /tmp. The kit,
     the opponents and every other run are hidden."""
@@ -140,16 +144,22 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None):
     try:
         if gate:
             outer = subprocess.Popen([sys.executable, KIT / "box/gate.py", "outer", sock],
+                                     env={**os.environ, "GATE_ALLOW": gate} if isinstance(gate, str) else None,
                                      stdout=open(OUT / "gate.log", "a"), stderr=subprocess.STDOUT)
             time.sleep(1)
         proc = subprocess.Popen(full, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT)
-        try:
-            return proc.wait(limit)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-            return "time up"
+        end = time.monotonic() + limit
+        while True:
+            left = end - time.monotonic()
+            try:
+                return proc.wait(min(left, 5) if watch else left)
+            except subprocess.TimeoutExpired:
+                reason = "time up" if time.monotonic() >= end else watch() if watch else None
+                if reason:
+                    proc.kill()
+                    proc.wait()
+                    return reason
     finally:
         if outer:
             outer.kill()
@@ -176,6 +186,9 @@ def spent(log):
 
 
 def run(model, hours, budget, task_name, effort, papers=None):
+    gpt = codex.mine(model)
+    if gpt:
+        codex.check(model, effort)
     folder, _, settings = load(task_name)
     start_tree = folder / settings["start"]
     name = f"{task_name.replace('/', '-')}{'-papers' if papers else ''}-{model}-{time.strftime('%m%d-%H%M%S')}"
@@ -195,10 +208,13 @@ def run(model, hours, budget, task_name, effort, papers=None):
     task = task.replace("You have 6 hours", f"You have {float(hours):g} hours")
     (work / "TASK.md").write_text(task)
     owned(work)
-    auth = dict(l.split("=", 1) for l in Path("/root/auth.env").read_text().splitlines() if "=" in l)
+    auth = {} if gpt else dict(l.split("=", 1) for l in Path("/root/auth.env").read_text().splitlines() if "=" in l)
     env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", DISABLE_AUTOUPDATER="1",
                     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", BASH_DEFAULT_TIMEOUT_MS="600000",
                     BASH_MAX_TIMEOUT_MS="7200000", **auth)
+    if gpt:
+        env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", CODEX_HOME="/home/agent/.codex")
+        known = set(codex.secrets(codex.LOGIN.read_text()))
     start = time.time()
     end, sid, log, turn = start + seconds, str(uuid.uuid4()), out / "agent.jsonl", 0
     env.update(EVAL_STARTED=str(int(start)), EVAL_ENDS=str(int(end)))
@@ -206,8 +222,14 @@ def run(model, hours, budget, task_name, effort, papers=None):
     state(phase="running", name=name, task=task_name, model=model, effort=effort, started=start, ends=end, budget=budget, spent=0)
     why = "time up"
     short = 0
+
+    def bill():
+        if gpt:
+            return codex.cost(model, codex.usage(log, home))
+        return spent(log) if log.exists() else 0
+
     while (left := end - time.time()) > 30:
-        money = budget - (spent(log) if log.exists() else 0)
+        money = budget - bill()
         if money <= 0.05:
             why = "budget spent"
             break
@@ -218,13 +240,27 @@ def run(model, hours, budget, task_name, effort, papers=None):
                   "commands are killed when you end your turn, so wait for them.") if turn == 0 else (
                   f"You have {left / 60:.0f} minutes left and CLAIM.json does not exist yet. Carry on.")
         began = time.time()
-        with open(log, "a") as f:
-            code = boxed(["claude", "-p", prompt, "--model", model, *(["--resume", sid] if turn else ["--session-id", sid]),
-                          "--tools", "Bash,Read,Edit,Write,Glob,Grep", "--dangerously-skip-permissions",
-                          "--strict-mcp-config", "--setting-sources", "", "--settings", clock, "--effort", effort, "--max-budget-usd", f"{money:.2f}",
-                          "--output-format", "stream-json", "--verbose"], work, env, f, left, gate=True, home=home)
+        if gpt:
+            thread = codex.thread(log)
+            if turn and not thread:
+                why = "Codex did not start; see agent.jsonl"
+                break
+            codex.lend(home, owned)
+            try:
+                with open(log, "a") as f:
+                    code = boxed(codex.command(model, effort, prompt, clock, thread), work, env, f, left, gate=codex.HOSTS[codex.kind()],
+                                 home=home, watch=lambda: "budget spent" if bill() >= budget else None)
+            finally:
+                codex.take_back(home)
+                known |= set(codex.secrets(codex.LOGIN.read_text()))
+        else:
+            with open(log, "a") as f:
+                code = boxed(["claude", "-p", prompt, "--model", model, *(["--resume", sid] if turn else ["--session-id", sid]),
+                              "--tools", "Bash,Read,Edit,Write,Glob,Grep", "--dangerously-skip-permissions",
+                              "--strict-mcp-config", "--setting-sources", "", "--settings", clock, "--effort", effort, "--max-budget-usd", f"{money:.2f}",
+                              "--output-format", "stream-json", "--verbose"], work, env, f, left, gate=True, home=home)
         turn += 1
-        state(spent=round(spent(log), 2), turns=turn)
+        state(spent=round(bill(), 2), turns=turn)
         if (work / "CLAIM.json").exists():
             why = "finished"
             break
@@ -232,6 +268,8 @@ def run(model, hours, budget, task_name, effort, papers=None):
         if short >= 5:
             why = f"gave up after repeated short turns (last exit: {code}); see agent.jsonl"
             break
+    if gpt and (leaked := codex.scrub([work, out], known)):
+        print("removed copies of the login from", leaked, flush=True)
     for keep in ("CLAIM.json", "side.json"):
         if (work / keep).is_file() and not (work / keep).is_symlink():
             shutil.copy2(work / keep, out / keep)
@@ -239,7 +277,10 @@ def run(model, hours, budget, task_name, effort, papers=None):
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
     info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "effort": effort, "hours": float(hours), "ended": why, "turns": turn,
-            "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(spent(log), 2), "bot": save_bot(work, out / "bot.tar.gz")}
+            "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
+    if gpt:
+        info |= {"agent": f"codex {codex.VERSION}", "login": codex.kind(), "tokens": codex.usage(log, home),
+                 "budget_usd": budget, "spent_is": "estimate at standard API prices"}
     (out / "run.json").write_text(json.dumps(info, indent=1))
     state(phase="run over", ended=why)
 
@@ -404,7 +445,9 @@ def status():
     if s.get("phase") == "running":
         s["minutes_left"] = round((s["ends"] - time.time()) / 60)
         log = OUT / s["name"] / "agent.jsonl"
-        last = ""
+        last = codex.last_words(log) if codex.mine(s["model"]) else ""
+        if codex.mine(s["model"]):
+            s["spent"] = round(codex.cost(s["model"], codex.usage(log, SRV / "home" / s["name"])), 2)
         for line in open(log, errors="replace") if log.exists() else []:
             if '"type":"assistant"' in line:
                 try:
@@ -427,6 +470,8 @@ def main():
         return status()
     if cmd == "setup":
         return setup()
+    if cmd == "codex-setup":
+        return codex.install(sh)
     if cmd.startswith("_"):
         lock = open(SRV / "lock", "w")
         try:
@@ -449,6 +494,8 @@ def main():
             raise SystemExit(f"{task} has no anchor.")
         if cmd == "run" and (len(args) < 5 or args[4] not in EFFORTS):
             raise SystemExit(f"Effort must be one of: {', '.join(EFFORTS)}")
+        if cmd == "run" and codex.mine(args[0]):
+            codex.check(args[0], args[4])
         if len(args) > 5 and (args[5] != "papers" or not LIBRARY.exists()):
             raise SystemExit("The last word can only be papers, and needs private/papers.jsonl.gz.")
     with open(SRV / "lock", "w") as lock:  # one job at a time: load changes move timing

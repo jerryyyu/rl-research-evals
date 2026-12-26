@@ -25,8 +25,9 @@ seed() {
 
 case "${1:-help}" in
 up)
-  if [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo "Set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN from 'claude setup-token'."; exit 1; fi
+  if [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}${CODEX_ONLY:-}" ]; then
+    echo "Set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN from 'claude setup-token'."
+    echo "For a machine that only runs gpt- models, set CODEX_ONLY=1 and run login afterwards."; exit 1; fi
   # A private network of its own, so this box cannot reach your other Fly apps.
   "$FLY" apps create "$APP" --network "$APP-net" ${ORG:+--org "$ORG"} -y
   "$FLY" machine run python:3.13-bookworm sleep $((MAX_HOURS * 3600)) -a "$APP" --region "$REGION" \
@@ -36,12 +37,22 @@ up)
   on true
   auth=$(mktemp); trap 'rm -f "$auth"' EXIT; chmod 600 "$auth"
   if [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" > "$auth"
-  else echo "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" > "$auth"; fi
+  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" > "$auth"; fi
   put "$auth" /root/auth.env 0600
   kit=$(mktemp); COPYFILE_DISABLE=1 tar czf "$kit" --exclude anchors --exclude engines --exclude __pycache__ box games $([ -d private ] && echo private) -C .. rleval; put "$kit" /root/kit.tar.gz; rm -f "$kit"
   on sh -c "'mkdir -p /opt/kit && tar xzf /root/kit.tar.gz -C /opt/kit'"
   box setup
   echo "Ready. The machine is billing now and stops itself in $MAX_HOURS hours." ;;
+login)    # login   installs Codex and logs it in, for gpt- models: OPENAI_API_KEY if set, or your ChatGPT plan
+  box codex-setup
+  on install -d -m 0700 /root/codex
+  codex="env HOME=/root CODEX_HOME=/root/codex codex login -c cli_auth_credentials_store=file"
+  if [ -n "${OPENAI_API_KEY:-}" ]; then
+    auth=$(mktemp); trap 'rm -f "$auth"' EXIT; chmod 600 "$auth"; echo "$OPENAI_API_KEY" > "$auth"
+    put "$auth" /root/openai.key 0600
+    on sh -c "'$codex --with-api-key < /root/openai.key; code=\$?; rm -f /root/openai.key; exit \$code'"
+  else on "$codex --device-auth"; fi
+  on test -s /root/codex/auth.json && echo "Codex is logged in." ;;
 run)      # run MODEL HOURS MAX_USD GAME/TASK [papers]
   [ $# -ge 5 ] || { echo "run MODEL HOURS MAX_USD GAME/TASK [papers], e.g. run opus 2 20 go/scratch"; exit 1; }
   box run "${@:2:4}" "$EFFORT" "${@:6}" ;;
