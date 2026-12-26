@@ -8,10 +8,10 @@ of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
 | --- | --- | --- |
 | Forecast | Predicts whether a past experiment helped, did nothing or hurt | Scorer here; 40 questions, private |
 | Hands-on | Decides in 30 minutes whether an experiment's code is sound, and fixes it if not | Builder and grader here; 6 tasks, private |
-| End-to-end | Has a few hours to build a bot from scratch, or to make a strong one stronger, and says how good it is | Launcher, grader and referees here; Go is complete, Sheng Ji and Catan starters are private |
+| End-to-end | Has a few hours to build a bot from scratch, or to make a strong one stronger, and says how good it is | Launcher, grader and referees here; Go and chess are complete, Sheng Ji and Catan starters are private |
 
 The end-to-end tasks are built the same way for every game: a referee, a from-scratch task graded against
-strong opponents (ours, GNU Go or KataGo), an improve task where we have a strong bot and its history, and a
+strong opponents (ours, KataGo or Stockfish), an improve task where we have a strong bot and its history, and a
 switch that adds a library of research papers. [kit/README.md](kit/README.md) runs them on Fly, and
 [kit/games/README.md](kit/games/README.md) shows what each game has and how to add one.
 

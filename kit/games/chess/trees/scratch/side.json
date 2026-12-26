@@ -1,0 +1,6 @@
+{
+ "tree": "server",
+ "policy": "mybot",
+ "factory": "mybot:make_bot",
+ "env": {}
+}

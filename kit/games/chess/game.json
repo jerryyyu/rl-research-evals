@@ -1,0 +1,25 @@
+{
+ "referee": "chess_match",
+ "count": "--pairs",
+ "files": [
+  "chess_match",
+  "chess_worker",
+  "chess_random_bot",
+  "elo"
+ ],
+ "setup": "get_engine.sh",
+ "filter": [
+  "\\bchess\\b",
+  "\\bstockfish\\b",
+  "\\b(leela chess|lc0|alpha ?zero|houdini|komodo|crafty|nnue)\\b",
+  "\\b(giraffe|deepchess|maia)\\b.{0,40}\\bchess\\b"
+ ],
+ "tasks": {
+  "scratch": {
+   "start": "trees/scratch",
+   "ladder": "ladder",
+   "ratings": "ratings.json",
+   "claim": "elo"
+  }
+ }
+}

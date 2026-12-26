@@ -6,4 +6,4 @@ __pycache__/
 private/
 runs/
 kit/results/
-kit/games/go/engines/
+kit/games/*/engines/

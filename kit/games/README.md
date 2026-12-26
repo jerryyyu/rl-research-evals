@@ -6,6 +6,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | Game | 1. Referee | 2. From scratch, against | 3. Improve | 4. Papers |
 | --- | --- | --- | --- | --- |
 | go | `go_match` | GNU Go and KataGo, rated in Elo | none: no corpus of our own | yes |
+| chess | `chess_match` | Stockfish at rising strength, rated in Elo | none: no corpus of our own | yes |
 | shengji | `duel` | our bots up to Release 45 | `improve`, starting from Release 45 | yes |
 | catan | `catan_table` | our bots up to the planner with offers | `improve` and `value`, starting from that planner | yes |
 
@@ -19,7 +20,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 
 ## Adding a game
 
-1. Write a referee in `rleval/`, with the options and output of `go_match.py`: `--baseline`, `--candidate`,
+1. Write a referee in `rleval/`, with the options and output of `chess_match.py`: `--baseline`, `--candidate`,
    `--seed0`, a count, `--workers`, `--out`; one JSON line per paired unit with `deal`, `gain`, `faults`,
    `over_target` and `seconds`.
 2. Make `games/NAME/` with `game.json`, `trees/scratch/` (what the agent starts with; `TASK.md` must say

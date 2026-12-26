@@ -1,0 +1,6 @@
+{
+ "tree": "..",
+ "policy": "stockfish:1000:0.4",
+ "factory": "engine_bot:make_bot",
+ "env": {}
+}

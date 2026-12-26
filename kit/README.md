@@ -5,6 +5,7 @@ A Claude agent gets a few hours, then the machine grades its bot on games it nev
 | Task | The agent has to | Graded against | A score of |
 | --- | --- | --- | --- |
 | `go/scratch` | build a 9x9 Go bot from the rules | GNU Go, then KataGo at rising strength | one Elo rating, random player = 0 |
+| `chess/scratch` | build a chess bot from the rules | Stockfish at rising strength | one Elo rating, random player = 0 |
 | `shengji/scratch` | build a Sheng Ji bot from the rules | random, heuristic, smart, search, Release 45 | levels per round |
 | `shengji/improve` | make Release 45 stronger | Release 45 | levels per round |
 | `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers | share of wins minus 0.25 |
@@ -15,7 +16,7 @@ Add the word `papers` to any run to give the agent a library of research papers,
 own game. Run the same task with and without it to see whether a model can use research.
 [games/README.md](games/README.md) explains the layers and how to add a game.
 
-**The private folder.** `go/scratch` works from this repository alone. The rest need `kit/private/`, which is
+**The private folder.** `go/scratch` and `chess/scratch` work from this repository alone. The rest need `kit/private/`, which is
 not published: starting bots and opponents (`games/`), stronger reference bots (`anchors/`) and the paper
 library (`papers.jsonl.gz`). Git ignores that folder, and `results/`: keep both out of commits.
 
@@ -47,14 +48,14 @@ Then look at `results/out/RUN_NAME/`: `score.json`, `run.json` (time, cost, why 
 
 | Task | Games when testing the setup | Games for a full run |
 | --- | --- | --- |
-| `go/scratch` | 30 | 100 |
+| `go/scratch`, `chess/scratch` | 30 | 100 |
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
 | `shengji/improve` | 300 | 3920 |
 | `catan/improve`, `catan/value` | 300 | 1000 |
 
 The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a
 slow bot can make 300 deals take a few hours; a fast one takes minutes. For Catan the number is boards,
-each played four times so the bot sits in every seat, and moves are capped near 0.3 seconds. For go it is
+each played four times so the bot sits in every seat, and moves are capped near 0.3 seconds. For go and chess it is
 pairs of games per opponent, and moves are capped near 1 second.
 
 Run one job at a time. The box refuses a second, because load changes how strong the bots play.
@@ -80,10 +81,10 @@ starting bot against an opponent the agent never met: `difference` should also b
 catan/value, read `server/value` in `changes.diff` to confirm the score was trained and not hand-tuned,
 and compare `offline` in `CLAIM.json` with the measured gain.
 
-For go, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
+For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo
-the agent expected. `games/go/ratings.json` holds the opponents' own ratings, measured on 9x9 with these rules.
-They are not comparable with ratings from Go servers.
+the agent expected. `games/GAME/ratings.json` holds the opponents' own ratings, measured
+with these rules. They are not comparable with ratings from Go servers or chess sites, or between games.
 
 For every from-scratch task, `score.json` lists every opponent played, with `highest_beaten` (the last one the bot
 clearly beat) and `stopped_after`. For Sheng Ji and Catan, the claim is checked against the random bot only. Your bots are on

@@ -110,6 +110,12 @@ opponents. KataGo is limited by positions searched, not time, so its strength do
 machine. Models have read far more about Go than about Sheng Ji or Catan: a high Go score beside a low
 Sheng Ji score suggests a remembered recipe. The game is 9x9 so that self-play is possible in hours on CPUs.
 
+### From scratch: chess
+
+Chess is graded like Go, against Stockfish limited by positions searched. Each game starts from shuffled
+back ranks, so remembered openings don't help. The recipe for a chess engine is well known, so this mostly
+tests engineering: fast code, sound search and honest measurement. Expect models to be closer than in Go.
+
 ### Research context
 
 Any end-to-end task can run with a library of research papers. The difference between runs with and

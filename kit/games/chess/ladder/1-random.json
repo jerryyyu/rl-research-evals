@@ -1,0 +1,6 @@
+{
+ "tree": "..",
+ "policy": "random",
+ "factory": "chess_random_bot:make_bot",
+ "env": {}
+}
