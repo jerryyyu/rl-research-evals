@@ -54,6 +54,20 @@ Closer bots vary less.
 The +0.2284 came from a different test: both releases against a common older bot. Measure the anchor
 again with this referee, at full size, before quoting percentages.
 
+## A second end-to-end task: from scratch
+
+The agent gets the rules engine, a random bot and the referee, and builds the strongest bot it can
+in 6 hours at 1 second per move. There is no baseline to improve, so the grade is a ladder: random,
+rule-based, search, then a released bot, on secret deals. Grading stops at the first opponent that
+clearly wins.
+
+It has far more room between a weak and a strong result than improving a released bot, so a model's
+choices should show through the luck. It rewards engineering as well as research, and the agent has
+to build its own way to measure progress. Keep both tasks.
+
+A faulted move is played by `rleval/random_bot.py`, not the rule-based bot. Otherwise a bot that
+crashes on purpose would borrow the rule-based bot's strength.
+
 ## Checks before testing any model
 
 - **Null:** the starter against itself. Identical bots mirror each other, so the result should be

@@ -105,3 +105,52 @@ def test_a_seat_cannot_see_hidden_cards():
 def test_side_paths_are_relative_to_their_file(tmp_path):
     (tmp_path / "side.json").write_text(json.dumps({"tree": "server", "policy": "x"}))
     assert duel.load_side(tmp_path / "side.json")["tree"] == str((tmp_path / "server").resolve())
+
+
+@needs_tree
+def test_the_random_bot_is_always_legal():
+    sys.path.insert(0, TREE)
+    from shengji.ai.registry import make_bot
+    from shengji.engine.cards import RANKS
+    from shengji.engine.round import Round
+
+    from rleval.random_bot import RandomBot
+    for n in range(60):  # strong leads against random followers, so every follow rule comes up
+        rnd = Round(RANKS[n % 13], n % 4, random.Random(n))
+        bots = [RandomBot(seed=n) if s % 2 else make_bot("smart") for s in range(4)]
+        while rnd.phase == "deal":
+            seat, _, _ = rnd.deal_next()
+            if cards := bots[seat].decide_declare(rnd, seat):
+                rnd.declare(seat, cards)
+        rnd.finalize_declare()
+        rnd.bury(rnd.banker, bots[rnd.banker].decide_bury(rnd, rnd.banker))
+        while rnd.phase == "play":
+            rnd.play(rnd.turn, bots[rnd.turn].decide_play(rnd, rnd.turn))
+
+
+@needs_tree
+def test_a_crashing_bot_gets_the_chosen_fallback_and_its_own_clock(tmp_path, monkeypatch):
+    class Counting(duel.importlib.import_module("rleval.random_bot").RandomBot):
+        moves = 0
+
+        def decide_play(self, rnd, seat):
+            Counting.moves += 1
+            return super().decide_play(rnd, seat)
+    monkeypatch.setattr("rleval.random_bot.RandomBot", Counting)
+    sys.path.insert(0, TREE)
+    body = "import time\nclass B:\n    def decide_declare(self, *a, **k): return None\n" \
+           "    def decide_bury(self, *a): time.sleep(60)\n    def decide_play(self, *a): raise ValueError\n" \
+           "def make(p, seed=None): return B()\n"
+    (tmp_path / "hostile.py").write_text(body)
+    spec = {"tree": TREE, "policy": "x", "factory": "hostile:make"}
+    real = duel.subprocess.Popen
+    monkeypatch.setattr(duel.subprocess, "Popen", lambda *a, env, **k: real(
+        *a, env={**env, "PYTHONPATH": f"{env['PYTHONPATH']}{os.pathsep}{tmp_path}"}, **k))
+    bad, good = duel.Side(spec, target=0.1, limit=0.4), duel.Side(side(tmp_path))
+    try:
+        duel.play_round(4, 99, 0, {"candidate": bad, "baseline": good}, "rleval.random_bot:RandomBot")
+        duel.play_round(4, 99, 1, {"candidate": bad, "baseline": good}, "rleval.random_bot:RandomBot")
+    finally:
+        good.stop()
+        bad.stop()
+    assert Counting.moves > 20 and good.faults == 0 and max(bad.seconds["bury"]) < 2

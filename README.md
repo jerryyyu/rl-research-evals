@@ -8,6 +8,7 @@ of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and Cat
 | Forecast | Predicts whether a past experiment helped, did nothing or hurt | Scorer here; 40 questions, private |
 | Hands-on | Decides in 30 minutes whether an experiment's code is sound, and fixes it if not | Builder and grader here; 6 tasks, private |
 | End-to-end | Has 6 hours to make a bot stronger, and says by how much | Builder, referee and statistics here; starter bot, private |
+| From scratch | Has 6 hours to build a bot from the rules alone, and says how good it is | Referee and random bot here; starter, private |
 
 Most of the weight belongs on the end-to-end layer. Forecasts are cheap screening, and hands-on
 tasks explain why a model does well or badly. Report the layers separately.

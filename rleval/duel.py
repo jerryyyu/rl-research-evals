@@ -9,7 +9,8 @@ code, so a submission can change anything in its tree. The rules come from the r
 Each deal is played twice with the sides swapped. A side sees a round in which every card its seat
 cannot know has been reshuffled, so reading an opponent's hand or the deck gains nothing.
 
-A late, illegal or crashed decision is a fault: the referee plays the rule-based bot's move.
+A late, illegal or crashed decision is a fault: the referee plays the --fallback bot's move, by
+default the rule-based bot's. --target and --limit change the candidate's clock only.
 A deal's result is the candidate's signed level utility, averaged over its two rounds.
 
 Run submissions in a container without network access. The process split protects the referee's
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import importlib
 import json
 import os
 import pickle
@@ -36,6 +38,7 @@ WORKER = Path(__file__).with_name("bot_worker.py")
 LIMITS = {"new": 120.0, "observe": 5.0, "declare": 5.0, "bury": 5.0, "play": 5.0}
 KINDS = ("declare", "bury", "play")
 TARGET = 3.0  # the stated move limit; LIMITS adds slack for a busy machine before a forfeit
+FALLBACK = "shengji.ai.heuristic:HeuristicBot"
 
 
 def load_side(path: str | Path) -> dict:
@@ -45,8 +48,10 @@ def load_side(path: str | Path) -> dict:
 
 
 class Side:
-    def __init__(self, spec: dict):
+    def __init__(self, spec: dict, target: float = TARGET, limit: float | None = None):
         self.spec, self.proc, self.faults, self.errors = spec, None, 0, []
+        self.target = target
+        self.limits = LIMITS if limit is None else {**LIMITS, **{k: limit for k in KINDS}}
         self.seconds = {k: [] for k in KINDS}
 
     def start(self) -> None:
@@ -60,7 +65,7 @@ class Side:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
             cwd=self.spec["tree"], bufsize=0)
         self.buffer = b""
-        if not (self._read(LIMITS["new"]) or {}).get("ready"):
+        if not (self._read(self.limits["new"]) or {}).get("ready"):
             self.stop()
             raise RuntimeError(f"bot process did not start: {self.spec['tree']}")
 
@@ -100,11 +105,11 @@ class Side:
             body = pickle.dumps({"kind": kind, "seat": seat, **data})
             began = time.monotonic()
             self.proc.stdin.write(struct.pack("<I", len(body)) + body)
-            answer = self._read(LIMITS[kind])
+            answer = self._read(self.limits[kind])
         except OSError:
             answer = None
         if kind in KINDS:
-            self.seconds[kind].append(time.monotonic() - began if self.proc else LIMITS[kind])
+            self.seconds[kind].append(time.monotonic() - began if self.proc else self.limits[kind])
         if answer is None:
             self.fault(kind, "no answer")
             self.stop()
@@ -158,8 +163,8 @@ def utility(points: int, attacker: bool) -> float:
     return value if attacker else -value
 
 
-def play_round(index: int, seed: int, mirror: int, sides: dict[str, Side]) -> float:
-    from shengji.ai.heuristic import HeuristicBot
+def play_round(index: int, seed: int, mirror: int, sides: dict[str, Side],
+               fallback_bot: str = FALLBACK) -> float:
     from shengji.engine.cards import RANKS
     from shengji.engine.round import Round
 
@@ -167,7 +172,8 @@ def play_round(index: int, seed: int, mirror: int, sides: dict[str, Side]) -> fl
     rnd = Round(rank, banker, random.Random(seed))
     team = {s: "candidate" if s % 2 == mirror else "baseline" for s in range(4)}
     hide = random.Random(seed * 2 + mirror + 1)
-    referee = HeuristicBot()
+    module, _, name = fallback_bot.partition(":")
+    referee = getattr(importlib.import_module(module), name)()
     for name, side in sides.items():
         side.ask("new", seeds={s: (seed * 16 + s + 7) % 2**31 for s in range(4) if team[s] == name})
 
@@ -206,24 +212,28 @@ def play_round(index: int, seed: int, mirror: int, sides: dict[str, Side]) -> fl
 
 
 _SIDES: dict[str, Side] = {}
+_FALLBACK = FALLBACK
 
 
-def _init(referee: str, baseline: dict, candidate: dict) -> None:
+def _init(referee: str, baseline: dict, candidate: dict, fallback: str = FALLBACK,
+          target: float = TARGET, limit: float | None = None) -> None:
+    global _FALLBACK
+    _FALLBACK = fallback
     sys.path.insert(0, str(Path(referee).resolve()))
-    _SIDES.update(baseline=Side(baseline), candidate=Side(candidate))
+    _SIDES.update(baseline=Side(baseline), candidate=Side(candidate, target, limit))
 
 
 def play_deal(job: tuple[int, int]) -> dict:
     index, seed = job
     for side in _SIDES.values():
         side.faults, side.errors, side.seconds = 0, [], {k: [] for k in KINDS}
-    levels = [play_round(index, seed, mirror, _SIDES) for mirror in (0, 1)]
+    levels = [play_round(index, seed, mirror, _SIDES, _FALLBACK) for mirror in (0, 1)]
     return {"deal": seed, "levels": sum(levels) / 2, "rounds": levels,
             "faults": {n: s.faults for n, s in _SIDES.items()},
             "errors": {n: s.errors for n, s in _SIDES.items() if s.errors},
             "slowest": {n: {k: round(max(v), 3) for k, v in s.seconds.items() if v}
                         for n, s in _SIDES.items()},
-            "over_target": {n: sum(t > TARGET for v in s.seconds.values() for t in v)
+            "over_target": {n: sum(t > s.target for v in s.seconds.values() for t in v)
                             for n, s in _SIDES.items()},
             "seconds": {n: round(sum(sum(v) for v in s.seconds.values()), 3) for n, s in _SIDES.items()}}
 
@@ -237,6 +247,9 @@ def main() -> None:
     ap.add_argument("--deals", type=int, required=True)
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--fallback", default=FALLBACK, help="module:class that moves for a faulted side")
+    ap.add_argument("--target", type=float, default=TARGET, help="candidate's stated seconds per move")
+    ap.add_argument("--limit", type=float, help="seconds before the candidate forfeits a move (default 5)")
     args = ap.parse_args()
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -244,7 +257,7 @@ def main() -> None:
     jobs = [(i, args.seed0 + i) for i in range(args.deals)]
     began = time.monotonic()
     with out.open("x") as handle, ProcessPoolExecutor(
-            args.workers, initializer=_init, initargs=(args.referee, *sides)) as pool:
+            args.workers, initializer=_init, initargs=(args.referee, *sides, args.fallback, args.target, args.limit)) as pool:
         for n, row in enumerate(pool.map(play_deal, jobs), 1):
             print(json.dumps(row), file=handle, flush=True)
             if n % 50 == 0 or n == len(jobs):
