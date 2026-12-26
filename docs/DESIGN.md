@@ -119,6 +119,9 @@ Neither had a fault. A deal took about 23 seconds of bot time, so 3,920 deals is
 - Remove git history, documents, run logs and later features from what the agent sees.
 - No network. The project's repositories are public, and a search would find the answers.
 - Use the same machine, starter data, time and token limit for every model.
+- Tell the agent every limit that can end its run, including any spending cap, and show the minutes left
+  after each tool call (`rleval/clock.py`). Otherwise the score partly measures how often a model checks
+  the clock. Don't compare runs with and without this as equals.
 - Run nothing else on the machine: move time limits make strength depend on load.
 - Use a fresh machine account or container per run. An agent's cleanup can kill other processes.
 - Ask each forecast question in its own conversation. Later questions can reveal earlier answers.
