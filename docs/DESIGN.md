@@ -86,6 +86,13 @@ trade offers. Measured here, each against three copies of the one before:
 The per-board standard deviation is about 0.2, so 300 boards give about ±0.02. The tactical bot takes
 almost any trade it is offered, so part of a large win over it can be that weakness.
 
+The last opponent comes from outside: [GoodSettler](https://github.com/GoodStartLabs/good-settler), an open
+neural network trained by self-play, added because agents had beaten all five of our own bots. It answers in
+about 15 ms on a CPU. It is not at its best here: six of our nine harbours are one edge away from where it
+saw them in training, and it was trained on offers made to all players at once, not to one at a time. Its
+legal moves matched our rules at every decision of the games checked. Runs graded before it was added were
+not tested against it.
+
 A bot gets its seat's view and the events its seat may know, never the game itself. After 40 decisions
 in a turn the referee ends the turn, so a bot cannot stall by offering trades.
 

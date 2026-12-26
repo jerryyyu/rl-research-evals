@@ -8,7 +8,7 @@ A Claude agent gets a few hours, then the machine grades its bot on games it nev
 | `chess/scratch` | build a chess bot from the rules | Stockfish at rising strength | one Elo rating, random player = 0 |
 | `shengji/scratch` | build a Sheng Ji bot from the rules | random, heuristic, smart, search, Release 45 | levels per round |
 | `shengji/improve` | make Release 45 stronger | Release 45 | levels per round |
-| `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers | share of wins minus 0.25 |
+| `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers, GoodSettler | share of wins minus 0.25 |
 | `catan/improve` | make the planner with offers stronger | that planner, then one the agent never met | share of wins minus 0.25 |
 | `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
 

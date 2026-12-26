@@ -6,6 +6,7 @@
   "catan_worker",
   "catan_random_bot"
  ],
+ "setup": "trees/goodsettler/build.sh",
  "tree": "trees/scratch/server",
  "filter": [
   "\\bcatan\\b",
