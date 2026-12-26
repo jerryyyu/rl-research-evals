@@ -49,6 +49,13 @@ python -m rleval.paired runs/catan.jsonl
 The referee tests need game code: set `SHENGJI_SERVER` to a built Sheng Ji `server` folder and
 `CATAN_SERVER` to a folder holding `catan_ai`. Without them, those tests are skipped.
 
+For timed runs, `rleval/clock.py` shows a Claude Code agent the minutes it has left after every tool call:
+
+```
+export EVAL_STARTED=$(date +%s); export EVAL_ENDS=$((EVAL_STARTED + 7200))
+claude -p "$TASK" --settings "$(python rleval/clock.py settings)"
+```
+
 `examples/forecast/` has made-up questions showing the format.
 
 Agent-written code runs during grading. Use a disposable container or a dedicated machine, with no
