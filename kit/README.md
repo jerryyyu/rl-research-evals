@@ -67,7 +67,31 @@ The box, prompt, time limit, clock after every command, early-stop handling and 
 `run.json` says how every run `ended`, for Claude too: `time up` or `budget spent` means it was cut off, even if it had `claimed`
 a result by then. For Codex it also records the version, the kind of login, the tokens and the cap.
 
-## Full runs
+## The standard: runs you want to compare
+
+Compare two runs of a game only if both followed the same rules. `box/standard.json` holds them, and one command applies them:
+
+```
+./fly-e2e.sh standard opus shengji/scratch   # then status, as usual
+./fly-e2e.sh grade RUN_NAME                  # no number: the standard number of games
+```
+
+- **Building:** 2 hours, medium effort, a $25 cap that the agent is told, a clock after every command, and 16 CPUs.
+- **Grading:** the same number of games for every run of a task, on the same seed. Keep `results/round-seed.txt`
+  between rounds to stay comparable. To fix one game's seed, put it in `results/seed-GAME.txt`.
+- **One final test per game.** Every task of a game ends with the same match, so bots built from scratch and improved bots go
+  in one table: Release 45 over 1,000 deals for Sheng Ji, GoodSettler over 300 boards for Catan. It is `test` in `score.json`.
+  Go and chess already give every bot one Elo rating.
+- **Time per move:** the limits in that test are the same for every bot. `MOVE_SECONDS` asks each for the time its own task named (1 second
+  for `shengji/scratch`, 3 for `shengji/improve`), so read `candidate_ms_per_move` beside the score.
+
+`score.json` ends with `graded_by`. Two scores belong in one table only if both have the same `standard` (not `null`) and the same
+`grader`, a fingerprint of the referee, task text, starters and opponents. It can't tell whether the seed was the same: `results/seeds.txt` can.
+To change a rule or an opponent, give the standard a new `name` and run every model again. Say whether a run had `papers`.
+
+One run per model shows what that run did, not which model is better. Aim for three.
+
+## Other runs
 
 ```
 ./fly-e2e.sh run opus 6 60 go/scratch            # 6 hours, at most $60 of model use
@@ -79,7 +103,7 @@ a result by then. For Codex it also records the version, the kind of login, the 
 | --- | --- | --- |
 | `go/scratch`, `chess/scratch` | 30 | 100 |
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
-| `shengji/improve` | 300 | 3920 |
+| `shengji/improve` | 300 | 1000 |
 | `catan/improve`, `catan/value` | 300 | 1000 |
 
 The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a

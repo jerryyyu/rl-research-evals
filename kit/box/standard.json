@@ -1,0 +1,16 @@
+{
+ "name": "v1",
+ "hours": 2,
+ "budget_usd": 25,
+ "effort": "medium",
+ "cpus": 16,
+ "games": {
+  "go/scratch": 100,
+  "chess/scratch": 100,
+  "shengji/scratch": 300,
+  "shengji/improve": 1000,
+  "catan/scratch": 300,
+  "catan/improve": 1000,
+  "catan/value": 1000
+ }
+}

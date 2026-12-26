@@ -17,6 +17,10 @@
   "\\bzhao ?peng ?you\\b",
   "\\bfinding friends\\b"
  ],
+ "test": {
+  "baseline": "trees/release45/side.json",
+  "games": 1000
+ },
  "tasks": {
   "improve": {
    "start": "trees/release45",
@@ -35,6 +39,10 @@
     "1",
     "--limit",
     "2"
+   ],
+   "test_args": [
+    "--pace",
+    "1"
    ]
   }
  }

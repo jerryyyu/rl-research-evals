@@ -44,8 +44,9 @@ after stay comparable for each opponent. Go and chess opponents need a measured 
 | `tree` | The trusted rules, if the referee takes `--referee` |
 | `build`, `copy`, `setup` | Trees to compile, files to copy in, and a script to run, all during setup |
 | `filter` | Patterns that name the game, to leave papers about it out of the library |
+| `test` | The match every task of this game ends with: a `baseline` and a number of `games`. Leave it out if `ratings` already give every bot one number |
 | `tasks` | `start` is the agent's folder. Graded by a `ladder` of opponents, or against one `baseline` |
 
 A task can also have `equal_time` (a second match at the opponent's own speed; the referee must take `--pace`), `ratings` (known Elo per opponent), `claim` (the key read from `CLAIM.json`), `args` (more
-referee options), `unseen` (a second opponent, to check that a gain carries over), `only` (the one folder
+referee options), `test_args` (options for the final `test`, which ignores `args`), `unseen` (a second opponent, to check that a gain carries over), `only` (the one folder
 that is graded) and `anchor` (a stronger reference bot in `private/anchors/`).

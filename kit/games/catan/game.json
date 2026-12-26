@@ -14,6 +14,10 @@
   "\\bjsettlers\\b",
   "settlers of"
  ],
+ "test": {
+  "baseline": "ladder/6-goodsettler.json",
+  "games": 300
+ },
  "tasks": {
   "scratch": {
    "start": "trees/scratch",

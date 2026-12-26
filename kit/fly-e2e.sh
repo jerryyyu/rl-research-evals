@@ -13,9 +13,11 @@ machine() { "$FLY" machine list -a "$APP" -q | head -1 | tr -d '[:space:]'; }
 on() { "$FLY" ssh console -a "$APP" --machine "$(machine)" -q --pty=false -C "$*"; }
 put() { on rm -f "$2"; "$FLY" ssh sftp put -a "$APP" --machine "$(machine)" -q -m "${3:-0644}" "$1" "$2"; }
 box() { on /usr/local/bin/python3 /opt/kit/box/box.py "$@"; }
-# One seed for the whole round, so every model is graded on the same games. Agents never see it.
+# seed GAME: one seed for the whole round, so every model is graded on the same games. Agents never see it.
+# A seed-GAME.txt in results/ is used for that game instead.
 seed() {
   local f=results/round-seed.txt t
+  if [ -s "results/seed-$1.txt" ]; then cat "results/seed-$1.txt"; return; fi
   if [ ! -s "$f" ]; then
     t=$(mktemp results/.seed.XXXXXX); python3 -c 'import secrets; print(secrets.randbelow(10**9) + 10**9)' > "$t"
     ln "$t" "$f" 2>/dev/null || true; rm -f "$t"   # ln keeps the first one if two grades start together
@@ -59,17 +61,20 @@ login)    # login [key]   installs Codex and logs it in, for gpt- models: your C
     on sh -c "'$codex --with-api-key < /root/openai.key; code=\$?; rm -f /root/openai.key; exit \$code'"
   else on "$codex --device-auth"; fi
   on test -s /root/codex/auth.json && echo "Codex is logged in." ;;
+standard) # standard MODEL GAME/TASK [papers]   a run under the shared rules in box/standard.json
+  [ $# -ge 3 ] || { echo "standard MODEL GAME/TASK [papers], e.g. standard opus go/scratch"; exit 1; }
+  box standard "${@:2}" ;;
 run)      # run MODEL HOURS MAX_USD GAME/TASK [papers]
   [ $# -ge 5 ] || { echo "run MODEL HOURS MAX_USD GAME/TASK [papers], e.g. run opus 2 20 go/scratch"; exit 1; }
   box run "${@:2:4}" "$EFFORT" "${@:6}" ;;
 status)   box status ;;
-grade)    # grade RUN_NAME DEALS
-  [ $# -eq 3 ] || { echo "grade RUN_NAME DEALS (names are in status)"; exit 1; }
-  s=$(seed); echo "$(date -u +%FT%TZ) $2 seed=$s deals=$3" >> results/seeds.txt
-  box grade "$2" "$s" "$3" ;;
+grade)    # grade RUN_NAME [DEALS]   without DEALS, the standard number
+  [ $# -ge 2 ] || { echo "grade RUN_NAME [DEALS] (names are in status)"; exit 1; }
+  n=${3:-standard}; s=$(seed "${2%%-*}"); echo "$(date -u +%FT%TZ) $2 seed=$s deals=$n" >> results/seeds.txt
+  box grade "$2" "$s" "$n" ;;
 anchor)   # anchor GAME/TASK DEALS
   [ $# -eq 3 ] || { echo "anchor GAME/TASK DEALS, e.g. anchor shengji/improve 3920"; exit 1; }
-  s=$(seed); echo "$(date -u +%FT%TZ) anchor $2 seed=$s deals=$3" >> results/seeds.txt
+  s=$(seed "${2%%/*}"); echo "$(date -u +%FT%TZ) anchor $2 seed=$s deals=$3" >> results/seeds.txt
   put "private/anchors/${2/\//-}.tar.gz" /root/anchor.tar.gz 0600
   box anchor "$2" "$s" "$3" ;;
 pull)

@@ -1,8 +1,8 @@
 """Runs on the Fly machine. The laptop script calls it; you should not need to.
 
-setup | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS | anchor GAME/TASK SEED DEALS | status
+setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | status
 """
-import fcntl, json, os, shutil, subprocess, sys, tarfile, time, uuid
+import fcntl, hashlib, json, os, shutil, subprocess, sys, tarfile, time, uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,6 +22,7 @@ abstracts. There are too many to read: search them. Papers about this game were 
 """
 CLAUDE_VERSION = "2.1.358"
 UID = 1500
+STANDARD = json.loads((Path(__file__).resolve().parent / "standard.json").read_text())  # the rules every compared run follows
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
@@ -81,6 +82,7 @@ def setup():
             tar.unlink()
     for name in sorted({n.split("/")[0] for n in offered()}):
         try:
+            mark(name)
             setup_game(name)
         except (subprocess.CalledProcessError, RuntimeError) as exc:
             print(f"{name.upper()} IS OFF, other games still work: {exc}", flush=True)
@@ -91,6 +93,28 @@ def setup():
     sh([sys.executable, "-c", "import torch; print('torch', torch.__version__, 'cpus', torch.get_num_threads())"],
        cwd=KIT)
     state(phase="ready")
+
+
+def mark(name):
+    """Fingerprint a game's referee, starters and opponents, before setup builds anything. Scores with the same one are comparable."""
+    path = SRV / "graders.json"
+    marks = json.loads(path.read_text()) if path.exists() else {}
+    if name in marks:  # setup was run again: the folder now holds built files
+        return
+    folder = GAMES / name
+    files = {f"rleval/{f}.py": KIT / f"rleval/{f}.py" for f in (*REFEREE, *json.loads((folder / "game.json").read_text())["files"])}
+    files |= {str(p.relative_to(folder)): p for p in folder.rglob("*")
+              if p.is_file() and "__pycache__" not in p.parts}
+    total = hashlib.sha256()
+    for rel, p in sorted(files.items()):
+        total.update(f"{rel} {hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
+    path.write_text(json.dumps({**marks, name: total.hexdigest()[:12]}, indent=1))
+
+
+def follows(hours, budget, effort):
+    """The name of the standard these run settings follow, or None."""
+    same = (float(hours), float(budget), effort, os.cpu_count()) == tuple(STANDARD[k] for k in ("hours", "budget_usd", "effort", "cpus"))
+    return STANDARD["name"] if same else None
 
 
 def setup_game(name):
@@ -288,11 +312,11 @@ def run(model, hours, budget, task_name, effort, papers=None):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "effort": effort, "hours": float(hours), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": turn,
+    info = {"name": name, "task": task_name, "papers": bool(papers), "standard": follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": float(hours), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     if gpt:
         info |= {"agent": f"codex {codex.VERSION}", "login": codex.kind(), "tokens": meter.tokens(),
-                 "budget_usd": budget, "spent_is": "estimate at standard API prices"}
+                 "spent_is": "estimate at standard API prices"}
     (out / "run.json").write_text(json.dumps(info, indent=1))
     state(phase="run over", ended=why)
 
@@ -309,7 +333,8 @@ def save_bot(work, tar):
         return f"not saved: {exc}"
 
 
-def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=()):
+def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=(), args=None):
+    """One match. ``args`` replaces the task's own referee options."""
     folder, game, settings = load(task)
     out.mkdir(parents=True, exist_ok=True)
     scratch = SRV / "scratch" / uuid.uuid4().hex
@@ -318,7 +343,7 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=()):
     workers = max(1, (os.cpu_count() or 2) - 2)
     state(phase="playing", opponent=Path(baseline).stem, deals=int(deals), workers=workers, progress=str(scratch / "duel.jsonl"))
     with open(out / "duel.log", "w") as log:
-        code = boxed(referee_command(folder, game, baseline, candidate, seed, deals, workers, scratch / "duel.jsonl", (*settings.get("args", ()), *extra)),
+        code = boxed(referee_command(folder, game, baseline, candidate, seed, deals, workers, scratch / "duel.jsonl", (*(settings.get("args", ()) if args is None else args), *extra)),
                      KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600)
     if code != 0:
         state(phase=f"duel failed ({code}); see {out}/duel.log")
@@ -344,8 +369,13 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=()):
 
 def grade(name, seed, deals):
     work, out = SRV / "work" / name, OUT / name
-    task = json.loads((out / "run.json").read_text())["task"]
-    folder, _, settings = load(task)
+    ran = json.loads((out / "run.json").read_text())
+    task = ran["task"]
+    folder, game, settings = load(task)
+    usual = STANDARD["games"].get(task)
+    if deals == "standard":
+        deals = usual
+    deals = int(deals)
     claim = None
     try:
         claim = float(json.loads((work / "CLAIM.json").read_text())[settings.get("claim", "gain")])
@@ -362,7 +392,34 @@ def grade(name, seed, deals):
             unseen(task, side, int(seed) + 10**7, deals, out, result)
         if settings.get("equal_time"):
             equal_time(task, side, folder / settings["baseline"], seed, deals, out, result, result)
+    if "test" in game:
+        shared_test(task, side, seed, deals, out, deals == usual)
+    marks = SRV / "graders.json"
+    result = json.loads((out / "score.json").read_text())
+    result["graded_by"] = {"standard": ran.get("standard") if deals == usual else None, "games": deals, "cpus": os.cpu_count(),
+                           "grader": json.loads(marks.read_text()).get(task.split("/")[0]) if marks.exists() else None}
+    (out / "score.json").write_text(json.dumps(result, indent=1))
     state(phase="graded", score=str(out / "score.json"))
+
+
+def shared_test(task, candidate, seed, deals, out, full):
+    """The match that every task of a game ends with, so that all its bots can go in one table.
+
+    Same opponent, games, move limit and forfeit rule for every bot. A match already played on these terms is not repeated."""
+    folder, game, settings = load(task)
+    test = game["test"]
+    opponent, count = folder / test["baseline"], test["games"] if full else deals
+    result = json.loads((out / "score.json").read_text())
+    played = None
+    if count == deals and not settings.get("args"):
+        if settings.get("baseline") == test["baseline"]:
+            played = result
+        elif Path(settings.get("ladder", "-")) == Path(test["baseline"]).parent:
+            played = result["rungs"].get(opponent.stem)
+    score = played or duel(task, candidate, opponent, seed, count, out / "test", extra=settings.get("test_args", ()), args=())
+    result["test"] = {"opponent": test["baseline"], "games": count,
+                      **{k: score[k] for k in ("mean", "ci95", "faults", "candidate_ms_per_move", "baseline_ms_per_move")}}
+    (out / "score.json").write_text(json.dumps(result, indent=1))
 
 
 def equal_time(task, candidate, opponent, seed, deals, out, match, result):
@@ -476,6 +533,12 @@ def status():
 def main():
     os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" if not os.environ.get("BOX_TEST") else os.environ["PATH"]
     cmd, *args = sys.argv[1:]
+    if cmd == "standard":  # standard MODEL GAME/TASK [papers]
+        if len(args) < 2:
+            raise SystemExit(__doc__)
+        if os.cpu_count() != STANDARD["cpus"]:
+            raise SystemExit(f"The standard needs {STANDARD['cpus']} CPUs and this machine has {os.cpu_count()}.")
+        cmd, args = "run", [args[0], str(STANDARD["hours"]), str(STANDARD["budget_usd"]), args[1], STANDARD["effort"], *args[2:]]
     if cmd == "status":
         return status()
     if cmd == "setup":
