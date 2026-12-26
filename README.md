@@ -8,10 +8,12 @@ of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
 | --- | --- | --- |
 | Forecast | Predicts whether a past experiment helped, did nothing or hurt | Scorer here; 40 questions, private |
 | Hands-on | Decides in 30 minutes whether an experiment's code is sound, and fixes it if not | Builder and grader here; 6 tasks, private |
-| End-to-end | Has 6 hours to make a bot stronger, and says by how much | Builder, referee and statistics here; starter bot, private |
-| From scratch | Has 6 hours to build a Sheng Ji or Catan bot from the rules alone, and says how good it is | Referees and random bots here; starters and opponents, private |
-| Catan: improve a bot, or train a value model | Has 6 hours to make a planner win more, by any means or only with a learned position score | Referee here; starters, private |
-| From scratch: 9x9 Go | Has 6 hours to build a Go bot from the rules alone. Rated in Elo against GNU Go and KataGo | All here |
+| End-to-end | Has a few hours to build a bot from scratch, or to make a strong one stronger, and says how good it is | Launcher, grader and referees here; Go is complete, Sheng Ji and Catan starters are private |
+
+The end-to-end tasks are built the same way for every game: a referee, a from-scratch task graded against
+strong opponents (ours, GNU Go or KataGo), an improve task where we have a strong bot and its history, and a
+switch that adds a library of research papers. [kit/README.md](kit/README.md) runs them on Fly, and
+[kit/games/README.md](kit/games/README.md) shows what each game has and how to add one.
 
 Most of the weight belongs on the end-to-end layer. Forecasts are cheap screening, and hands-on
 tasks explain why a model does well or badly. Report the layers separately.
@@ -42,10 +44,10 @@ python -m rleval.duel --referee BASE/server --baseline BASE/side.json \
 python -m rleval.paired runs/duel.jsonl --anchor 0.2284 --claim 0.05
 
 # From scratch, Go: engines are downloaded; a rating from several matches
-bash kit/go/get_engines.sh
-python -m rleval.go_match --baseline kit/go/ladder/4-gnugo.json --candidate side.json \
+bash kit/games/go/get_engines.sh
+python -m rleval.go_match --baseline kit/games/go/ladder/4-gnugo.json --candidate side.json \
     --seed0 SECRET --pairs 100 --workers 8 --out runs/gnugo.jsonl
-python -m rleval.elo kit/go/ratings.json 4-gnugo=runs/gnugo.jsonl
+python -m rleval.elo kit/games/go/ratings.json 4-gnugo=runs/gnugo.jsonl
 
 # From scratch, Catan: one bot against three copies of an opponent, from every seat
 python -m rleval.catan_table --referee CATAN/server --baseline opponent.json \

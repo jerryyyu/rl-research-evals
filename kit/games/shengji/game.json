@@ -1,0 +1,39 @@
+{
+ "referee": "duel",
+ "count": "--deals",
+ "files": [
+  "bot_worker",
+  "random_bot"
+ ],
+ "tree": "trees/release45/server",
+ "build": [
+  "trees/release45/server"
+ ],
+ "filter": [
+  "\\bsheng ?ji\\b",
+  "\\btractor\\b(?![ -]trailer)",
+  "\\btuo ?la ?ji\\b",
+  "\\b80 points\\b",
+  "\\bzhao ?peng ?you\\b",
+  "\\bfinding friends\\b"
+ ],
+ "tasks": {
+  "improve": {
+   "start": "trees/release45",
+   "baseline": "trees/release45/side.json",
+   "anchor": true
+  },
+  "scratch": {
+   "start": "trees/scratch",
+   "ladder": "ladder",
+   "args": [
+    "--fallback",
+    "rleval.random_bot:RandomBot",
+    "--target",
+    "1",
+    "--limit",
+    "2"
+   ]
+  }
+ }
+}

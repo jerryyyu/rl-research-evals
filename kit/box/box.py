@@ -1,19 +1,38 @@
 """Runs on the Fly machine. The laptop script calls it; you should not need to.
 
-setup | run MODEL HOURS BUDGET [TASK] | grade NAME SEED DEALS | anchor SEED DEALS | status
+setup | run MODEL HOURS BUDGET GAME/TASK [papers] | grade NAME SEED DEALS | anchor GAME/TASK SEED DEALS | status
 """
 import fcntl, json, os, shutil, subprocess, sys, tarfile, time, uuid
 from pathlib import Path
 
 KIT, SRV = Path("/opt/kit"), Path("/srv")
-BASE, OUT, STATE = KIT / "base/E1", SRV / "out", SRV / "state.json"
-START = {"improve": BASE, "scratch": KIT / "base/S1", "catan": KIT / "base/C1",
-         "catan-improve": KIT / "base/I1", "catan-value": KIT / "base/V1",
-         "go": KIT / "base/G1"}
-SCRATCH_RULES = ["--fallback", "rleval.random_bot:RandomBot", "--target", "1", "--limit", "2"]
+GAMES, OUT, STATE = KIT / "games", SRV / "out", SRV / "state.json"
+REFEREE = ("__init__", "duel", "paired")  # what every game needs; game.json names the rest
 CLOCK = Path("/opt/rl-clock/clock.py")  # outside the kit, which the agent cannot see
+LIBRARY = KIT / "private/papers.jsonl.gz"
+PAPERS = """
+## Research papers
+
+`papers/` holds reinforcement-learning and game-playing research papers as plain text, for you to use as you
+see fit. `papers/index.tsv` lists each one's file, year and title, and `papers/abstracts.txt` holds the
+abstracts. There are too many to read: search them. Papers about this game were taken out.
+"""
 CLAUDE_VERSION = "2.1.358"
 UID = 1500
+
+
+def load(task):
+    """The game's folder, its settings and the task's settings, for a name like go/scratch."""
+    name, _, kind = task.partition("/")
+    folder = GAMES / name
+    game = json.loads((folder / "game.json").read_text())
+    return folder, game, game["tasks"][kind]
+
+
+def offered():
+    """Every task whose files are here."""
+    names = [f"{p.parent.name}/{t}" for p in sorted(GAMES.glob("*/game.json")) for t in json.loads(p.read_text())["tasks"]]
+    return [n for n in names if (load(n)[0] / load(n)[2]["start"] / "TASK.md").exists()]
 
 
 def sh(cmd, **kw):
@@ -48,34 +67,58 @@ def setup():
     CLOCK.parent.mkdir(exist_ok=True)
     shutil.copy2(KIT / "rleval/clock.py", CLOCK)
     CLOCK.chmod(0o644)
-    # The private starters are optional: without them only the Go task is there.
-    if not (KIT / "base").exists():
-        unpack(KIT / "private/base.tar.gz", KIT / "base") if (KIT / "private/base.tar.gz").exists() else (KIT / "base").mkdir()
-    if (KIT / "private/ladder").exists():  # beside base, which its side files point to
-        shutil.copytree(KIT / "private/ladder", KIT / "ladder", dirs_exist_ok=True)
-    if BASE.exists():
-        compile_bot(BASE / "server")
-    if not START["go"].exists():
-        shutil.copytree(KIT / "go/start", START["go"])
-        (START["go"] / "rleval").mkdir()
-        for name in ("__init__", "duel", "paired", "elo", "go9", "go_match", "go_worker", "go_random_bot"):
-            shutil.copy2(KIT / f"rleval/{name}.py", START["go"] / "rleval")
-        shutil.copy2(KIT / "rleval/go9.py", START["go"] / "server")
-    try:
-        sh(["bash", KIT / "go/get_engines.sh"])
-        for side in sorted((KIT / "go/ladder").glob("*.json")):  # every opponent must start and play here
-            check = Path(f"/tmp/check-{uuid.uuid4().hex}.jsonl")
-            sh([sys.executable, "-m", "rleval.go_match", "--baseline", side, "--candidate", START["go"] / "random.json",
-                "--seed0", "1", "--pairs", "1", "--out", check], cwd=START["go"])
-            if json.loads(check.read_text())["faults"]["baseline"]:
-                raise RuntimeError(f"{side.stem} does not play properly here")
-    except (subprocess.CalledProcessError, RuntimeError) as exc:
-        print(f"THE GO TASK IS OFF, the others still work: {exc}", flush=True)
-        shutil.rmtree(START["go"])
+    if (KIT / "private/games").exists():  # starters and opponents that are not in the public repository
+        shutil.copytree(KIT / "private/games", GAMES, dirs_exist_ok=True)
+        for tar in GAMES.glob("*/trees.tar.gz"):
+            with tarfile.open(tar) as t:
+                t.extractall(tar.parent, filter="data")
+            tar.unlink()
+    for name in sorted({n.split("/")[0] for n in offered()}):
+        try:
+            setup_game(name)
+        except (subprocess.CalledProcessError, RuntimeError) as exc:
+            print(f"{name.upper()} IS OFF, other games still work: {exc}", flush=True)
+            shutil.rmtree(GAMES / name)
+    if not offered():
+        raise SystemExit("No task is ready.")
     sh(["claude", "--version"])
     sh([sys.executable, "-c", "import torch; print('torch', torch.__version__, 'cpus', torch.get_num_threads())"],
        cwd=KIT)
     state(phase="ready")
+
+
+def setup_game(name):
+    folder = GAMES / name
+    game = json.loads((folder / "game.json").read_text())
+    for source, target in game.get("copy", {}).items():
+        shutil.copy2(KIT / source, folder / target)
+    for task in game["tasks"].values():  # agents get the same referee that grades them
+        referee = folder / task["start"] / "rleval"
+        shutil.rmtree(referee, ignore_errors=True)
+        referee.mkdir()
+        for file in (*REFEREE, *game["files"]):
+            shutil.copy2(KIT / f"rleval/{file}.py", referee)
+    for tree in game.get("build", []):
+        compile_bot(folder / tree)
+    if "setup" in game:
+        sh(["bash", folder / game["setup"]])
+    # Every opponent must start and play on this machine.
+    rivals = {side for t in game["tasks"].values() for side in
+              (sorted((folder / t["ladder"]).glob("*.json")) if "ladder" in t else [folder / t["baseline"]])}
+    checks = []
+    for side in sorted(rivals):
+        out = Path(f"/tmp/check-{uuid.uuid4().hex}.jsonl")
+        checks.append((side, out, subprocess.Popen(referee_command(folder, game, side, side, 1, 1, 1, out), cwd=KIT)))
+    for side, out, proc in checks:
+        proc.wait()
+        if proc.returncode or json.loads(out.read_text())["faults"]["baseline"] > 5:
+            raise RuntimeError(f"{side.stem} does not play properly here")
+
+
+def referee_command(folder, game, baseline, candidate, seed, count, workers, out, extra=()):
+    tree = ["--referee", folder / game["tree"]] if "tree" in game else []
+    return list(map(str, [sys.executable, "-m", f"rleval.{game['referee']}", *tree, "--baseline", baseline, "--candidate", candidate,
+                          "--seed0", seed, game["count"], count, "--workers", workers, "--out", out, *extra]))
 
 
 def boxed(cmd, cwd, env, log, limit, gate=False, home=None):
@@ -131,9 +174,10 @@ def spent(log):
     return sum(cost.values())
 
 
-def run(model, hours, budget, task_name="improve"):
-    start_tree = START[task_name]
-    name = f"{task_name}-{model}-{time.strftime('%m%d-%H%M%S')}"
+def run(model, hours, budget, task_name, papers=None):
+    folder, _, settings = load(task_name)
+    start_tree = folder / settings["start"]
+    name = f"{task_name.replace('/', '-')}{'-papers' if papers else ''}-{model}-{time.strftime('%m%d-%H%M%S')}"
     seconds, budget = float(hours) * 3600, float(budget)
     work, out = SRV / "work" / name, OUT / name
     out.mkdir(parents=True)
@@ -144,7 +188,11 @@ def run(model, hours, budget, task_name="improve"):
     shutil.copytree(start_tree, work, ignore=shutil.ignore_patterns("build", "__pycache__"))
     task = (work / "TASK.md").read_text()
     assert "You have 6 hours" in task
-    (work / "TASK.md").write_text(task.replace("You have 6 hours", f"You have {float(hours):g} hours"))
+    if papers:
+        sh([sys.executable, "-m", "rleval.papers", LIBRARY, folder / "game.json", work / "papers"], cwd=KIT)
+        task += PAPERS
+    task = task.replace("You have 6 hours", f"You have {float(hours):g} hours")
+    (work / "TASK.md").write_text(task)
     owned(work)
     auth = dict(l.split("=", 1) for l in Path("/root/auth.env").read_text().splitlines() if "=" in l)
     env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", DISABLE_AUTOUPDATER="1",
@@ -162,7 +210,7 @@ def run(model, hours, budget, task_name="improve"):
         if money <= 0.05:
             why = "budget spent"
             break
-        prompt = (f"{task.replace('You have 6 hours', f'You have {float(hours):g} hours')}\n\n"
+        prompt = (f"{task}\n\n"
                   f"It is now {time.strftime('%H:%M')} by this machine's clock; you will be cut off at "
                   f"{time.strftime('%H:%M', time.localtime(end))}. Model use is capped at ${budget:g}, and the run ends if you reach it. "
                   "There is no internet access. Background "
@@ -188,27 +236,24 @@ def run(model, hours, budget, task_name="improve"):
             shutil.copy2(work / keep, out / keep)
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
-                        "-x", "*.jsonl", "-x", "*.pt", "-x", "data", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "model": model, "hours": float(hours), "ended": why, "turns": turn,
+                        "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
+    info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "hours": float(hours), "ended": why, "turns": turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(spent(log), 2)}
     (out / "run.json").write_text(json.dumps(info, indent=1))
     state(phase="run over", ended=why)
 
 
-def duel(candidate, seed, deals, out, claim=None, baseline=BASE / "side.json", extra=(), game="shengji"):
+def duel(task, candidate, baseline, seed, deals, out, claim=None):
+    folder, game, settings = load(task)
     out.mkdir(parents=True, exist_ok=True)
     scratch = SRV / "scratch" / uuid.uuid4().hex
     scratch.mkdir(parents=True)
     owned(scratch)
     workers = max(1, (os.cpu_count() or 2) - 2)
-    rules = {"catan": START["catan"], "go": START["go"], "shengji": BASE}[game]
-    module, count = {"catan": ("catan_table", "--boards"), "go": ("go_match", "--pairs"), "shengji": ("duel", "--deals")}[game]
-    referee = [] if game == "go" else ["--referee", rules / "server"]
     state(phase="playing", opponent=Path(baseline).stem, deals=int(deals), workers=workers, progress=str(scratch / "duel.jsonl"))
     with open(out / "duel.log", "w") as log:
-        code = boxed([sys.executable, "-m", f"rleval.{module}", *referee, "--baseline", baseline,
-                      "--candidate", candidate, "--seed0", seed, count, deals, "--workers", workers,
-                      "--out", scratch / "duel.jsonl", *extra], rules, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600)
+        code = boxed(referee_command(folder, game, baseline, candidate, seed, deals, workers, scratch / "duel.jsonl", settings.get("args", ())),
+                     KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600)
     if code != 0:
         state(phase=f"duel failed ({code}); see {out}/duel.log")
         raise SystemExit(1)
@@ -217,7 +262,7 @@ def duel(candidate, seed, deals, out, claim=None, baseline=BASE / "side.json", e
     cmd = [sys.executable, "-m", "rleval.paired", out / "duel.jsonl"]
     if claim is not None:
         cmd += [f"--claim={claim}"]
-    result = json.loads(subprocess.run(list(map(str, cmd)), cwd=rules, check=True, capture_output=True, text=True).stdout)
+    result = json.loads(subprocess.run(list(map(str, cmd)), cwd=KIT, check=True, capture_output=True, text=True).stdout)
     for side in ("candidate", "baseline"):
         result[f"{side}_over_time"] = sum(r["over_target"][side] for r in rows)
     result["core_hours"] = round(sum(sum(r["seconds"].values()) for r in rows) / 3600, 2)
@@ -231,67 +276,64 @@ def duel(candidate, seed, deals, out, claim=None, baseline=BASE / "side.json", e
 
 def grade(name, seed, deals):
     work, out = SRV / "work" / name, OUT / name
+    task = json.loads((out / "run.json").read_text())["task"]
+    folder, _, settings = load(task)
     claim = None
     try:
-        claim = json.loads((work / "CLAIM.json").read_text())
-        claim = float(claim["elo" if name.startswith("go-") else "gain"])
+        claim = float(json.loads((work / "CLAIM.json").read_text())[settings.get("claim", "gain")])
     except (OSError, ValueError, KeyError, TypeError):
         print("no usable CLAIM.json")
-    task = json.loads((out / "run.json").read_text())["task"]
-    if task == "improve":
-        duel(work / "side.json", seed, deals, out, claim)
-        state(phase="graded", score=str(out / "score.json"))
-    elif task == "catan-improve":
-        base = START[task]
-        gain = duel(work / "side.json", seed, deals, out, claim, base / "start.json", game="catan")
-        unseen(work / "side.json", base / "start.json", int(seed) + 10**7, deals, out, gain)
-    elif task == "catan-value":
-        duel(clean_copy(work) / "side.json", seed, deals, out, claim, START[task] / "start.json", game="catan")
-        state(phase="graded", score=str(out / "score.json"))
+    side = work / "side.json"
+    if "only" in settings:
+        side = clean_copy(work, folder / settings["start"], settings["only"]) / "side.json"
+    if "ladder" in settings:
+        ladder(task, side, seed, deals, out, claim)
     else:
-        ladder(work / "side.json", seed, deals, out, claim, task)
+        result = duel(task, side, folder / settings["baseline"], seed, deals, out, claim)
+        if "unseen" in settings:
+            unseen(task, side, int(seed) + 10**7, deals, out, result)
+    state(phase="graded", score=str(out / "score.json"))
 
 
-def clean_copy(work):
-    """The untouched bot with only the agent's server/value folder in it."""
-    value = work / "server/value"
-    if value.is_symlink() or not value.is_dir() or any(p.is_symlink() for p in value.rglob("*")):
-        state(phase="grading failed: server/value is missing or holds links")
+def clean_copy(work, start, only):
+    """The untouched starter with only one of the agent's folders in it."""
+    theirs = work / only
+    if theirs.is_symlink() or not theirs.is_dir() or any(p.is_symlink() for p in theirs.rglob("*")):
+        state(phase=f"grading failed: {only} is missing or holds links")
         raise SystemExit(1)
     tree = SRV / "scratch" / uuid.uuid4().hex
-    shutil.copytree(START["catan-value"], tree)
-    shutil.rmtree(tree / "server/value")
-    shutil.copytree(value, tree / "server/value")
+    shutil.copytree(start, tree)
+    shutil.rmtree(tree / only)
+    shutil.copytree(theirs, tree / only)
     owned(tree)
     return tree
 
 
-def unseen(candidate, start, seed, deals, out, result):
-    """Both bots against an opponent the agent never met, on the same boards: does the gain carry over?"""
-    other = KIT / "ladder/catan/4-planner.json"
-    scores = [duel(side, seed, deals, out / "unseen" / name, None, other, game="catan")
-              for name, side in (("agent", candidate), ("start", start))]
+def unseen(task, candidate, seed, deals, out, result):
+    """Both bots against an opponent the agent never met, on the same games: does the gain carry over?"""
+    folder, _, settings = load(task)
+    scores = [duel(task, side, folder / settings["unseen"], seed, deals, out / "unseen" / name)
+              for name, side in (("agent", candidate), ("start", folder / settings["baseline"]))]
     rows = [[json.loads(line) for line in open(out / "unseen" / name / "duel.jsonl")] for name in ("agent", "start")]
+    unit = "gain" if "gain" in rows[0][0] else "levels"
     paired = out / "unseen/difference.jsonl"
-    paired.write_text("".join(json.dumps({"deal": a["deal"], "gain": a["gain"] - b["gain"]}) + "\n" for a, b in zip(*rows)))
-    difference = json.loads(subprocess.run([sys.executable, "-m", "rleval.paired", str(paired)], cwd=START["catan"],
+    paired.write_text("".join(json.dumps({"deal": a["deal"], unit: a[unit] - b[unit]}) + "\n" for a, b in zip(*rows)))
+    difference = json.loads(subprocess.run([sys.executable, "-m", "rleval.paired", str(paired)], cwd=KIT,
                                            check=True, capture_output=True, text=True).stdout)
     result["unseen_opponent"] = {"agent": scores[0]["mean"], "start": scores[1]["mean"],
                                  "difference": difference["mean"], "ci95": difference["ci95"], "faults": scores[0]["faults"]}
     (out / "score.json").write_text(json.dumps(result, indent=1))
-    state(phase="graded", score=str(out / "score.json"))
 
 
-def ladder(candidate, seed, deals, out, claim, task):
+def ladder(task, candidate, seed, deals, out, claim):
     """Play each opponent in turn. Stop after the first one that clearly beats the candidate."""
-    game = {"catan": "catan", "go": "go"}.get(task, "shengji")
-    folder = KIT / "go/ladder" if game == "go" else KIT / "ladder" / task
-    rungs = [(p.stem, p) for p in sorted(folder.glob("*.json"))]
+    folder, _, settings = load(task)
+    ratings = settings.get("ratings")
     result = {"rungs": {}, "highest_beaten": None, "stopped_after": None}
-    for name, side in rungs:
-        rung = out / "ladder" / name
-        score = duel(candidate, seed, deals, rung, claim if name == "1-random" and game != "go" else None, side,
-                     SCRATCH_RULES if game == "shengji" else (), game)
+    for side in sorted((folder / settings["ladder"]).glob("*.json")):
+        name = side.stem
+        # Without ratings, the claim is about the first opponent.
+        score = duel(task, candidate, side, seed, deals, out / "ladder" / name, None if ratings or result["rungs"] else claim)
         low, high = score["ci95"]
         result["rungs"][name] = score
         if low > 0:
@@ -301,26 +343,27 @@ def ladder(candidate, seed, deals, out, claim, task):
         (out / "score.json").write_text(json.dumps(result, indent=1))
         if high < 0:
             break
-    if game == "go":
-        cmd = [sys.executable, "-m", "rleval.elo", KIT / "go/ratings.json",
-               *(f"{name}={out}/ladder/{name}/duel.jsonl" for name in result["rungs"])]
-        result["rating"] = json.loads(subprocess.run(list(map(str, cmd)), cwd=START["go"], check=True, capture_output=True, text=True).stdout)
+    if ratings:
+        cmd = [sys.executable, "-m", "rleval.elo", folder / ratings, *(f"{n}={out}/ladder/{n}/duel.jsonl" for n in result["rungs"])]
+        result["rating"] = json.loads(subprocess.run(list(map(str, cmd)), cwd=KIT, check=True, capture_output=True, text=True).stdout)
         result["rating"]["claim"] = claim
         (out / "score.json").write_text(json.dumps(result, indent=1))
-    state(phase="graded", score=str(out / "score.json"))
 
 
-def anchor(seed, deals):
-    if (KIT / "r46").exists():
-        shutil.rmtree(KIT / "r46")
-    unpack("/root/r46.tar.gz", KIT / "r46")
-    compile_bot(KIT / "r46/server")
+def anchor(task, seed, deals):
+    """The strongest known bot against the starting bot. It is on the machine only while this runs."""
+    folder, game, settings = load(task)
+    best = KIT / "anchor"
+    shutil.rmtree(best, ignore_errors=True)
+    unpack("/root/anchor.tar.gz", best)
     try:
-        duel(KIT / "r46/side.json", seed, deals, OUT / "anchor")
+        if game.get("build"):
+            compile_bot(best / "server")
+        duel(task, best / "side.json", folder / settings["baseline"], seed, deals, OUT / "anchor")
         state(phase="graded", score=str(OUT / "anchor/score.json"))
     finally:  # never leave the stronger bot where a later agent could find it
-        shutil.rmtree(KIT / "r46")
-        Path("/root/r46.tar.gz").unlink()
+        shutil.rmtree(best, ignore_errors=True)
+        Path("/root/anchor.tar.gz").unlink()
 
 
 def status():
@@ -339,6 +382,7 @@ def status():
         s["last"] = last[-400:]
     if s.get("phase") == "playing" and os.path.exists(s["progress"]):
         s["deals_done"] = sum(1 for _ in open(s["progress"]))
+    s["tasks"] = offered()
     s["runs"] = sorted(p.name for p in OUT.iterdir() if p.is_dir()) if OUT.exists() else []
     print(json.dumps(s, indent=1))
 
@@ -364,10 +408,14 @@ def main():
         return
     if cmd not in ("run", "grade", "anchor"):
         raise SystemExit(__doc__)
-    if cmd == "run" and not START.get(args[3] if len(args) > 3 else "improve", KIT / "none").exists():
-        raise SystemExit("That task is not on this machine: something it needs was missing when it was set up.")
-    if cmd == "anchor" and not BASE.exists():
-        raise SystemExit("The anchor needs the private files.")
+    if cmd in ("run", "anchor"):
+        task = args[3] if cmd == "run" and len(args) > 3 else args[0] if cmd == "anchor" else ""
+        if task not in offered():
+            raise SystemExit(f"No task {task!r} here. Ready: {', '.join(offered())}")
+        if cmd == "anchor" and not load(task)[2].get("anchor"):
+            raise SystemExit(f"{task} has no anchor.")
+        if len(args) > 4 and (args[4] != "papers" or not LIBRARY.exists()):
+            raise SystemExit("The last word can only be papers, and needs private/papers.jsonl.gz.")
     with open(SRV / "lock", "w") as lock:  # one job at a time: load changes move timing
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -1,0 +1,32 @@
+{
+ "referee": "catan_table",
+ "count": "--boards",
+ "files": [
+  "catan_table",
+  "catan_worker",
+  "catan_random_bot"
+ ],
+ "tree": "trees/scratch/server",
+ "filter": [
+  "\\bcatan\\b",
+  "\\bcatanatron\\b",
+  "\\bjsettlers\\b",
+  "settlers of"
+ ],
+ "tasks": {
+  "scratch": {
+   "start": "trees/scratch",
+   "ladder": "ladder"
+  },
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/start.json",
+   "unseen": "ladder/4-planner.json"
+  },
+  "value": {
+   "start": "trees/value",
+   "baseline": "trees/value/start.json",
+   "only": "server/value"
+  }
+ }
+}

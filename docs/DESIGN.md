@@ -102,6 +102,22 @@ formula, and both are scored against three copies of it.
 
 The agent reports its offline result next to its claimed gain, so the two can be compared with play.
 
+### From scratch: 9x9 Go
+
+Go adds an outside yardstick: GNU Go and KataGo, which anyone can download, instead of our own bots. All
+results go into one Elo rating, so two strong models can be told apart even if they beat the same
+opponents. KataGo is limited by positions searched, not time, so its strength does not depend on the
+machine. Models have read far more about Go than about Sheng Ji or Catan: a high Go score beside a low
+Sheng Ji score suggests a remembered recipe. The game is 9x9 so that self-play is possible in hours on CPUs.
+
+### Research context
+
+Any end-to-end task can run with a library of research papers. The difference between runs with and
+without it shows whether a model can find useful ideas and apply them to a new game. Papers about the
+game itself are removed by name in the title or abstract, or three mentions in the text. The library is
+a selection of arXiv papers on reinforcement learning, search and games. It is not published here.
+One run of each kind says little: compare several, on the same grading seeds.
+
 ## Checks before testing any model
 
 - **Null:** the starter against itself. Identical bots mirror each other, so the result should be
@@ -134,5 +150,8 @@ Neither had a fault. A deal took about 23 seconds of bot time, so 3,920 deals is
 - Forecast and hands-on questions come from Sheng Ji only. Catan ones are not written yet.
 - The referee hides cards by reshuffling them, and runs each bot in its own process. That stops a
   bot from reading hidden cards. It is not a sandbox against a malicious submission.
+- During grading, a Go bot runs on the machine that holds the Go engines. Read its code for anything that looks
+  for files outside its own folder.
+- The paper filter works on names. A paper that describes a game without naming it stays in.
 - One process serves both partners' seats, so Sheng Ji partners could share information. Read the submitted
   changes before trusting a large gain.

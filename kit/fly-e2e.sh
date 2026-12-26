@@ -29,23 +29,23 @@ up)
   if [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" > "$auth"
   else echo "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" > "$auth"; fi
   put "$auth" /root/auth.env 0600
-  kit=$(mktemp); COPYFILE_DISABLE=1 tar czf "$kit" --exclude r46.tar.gz --exclude engines --exclude __pycache__ box go $([ -d private ] && echo private) -C .. rleval; put "$kit" /root/kit.tar.gz; rm -f "$kit"
+  kit=$(mktemp); COPYFILE_DISABLE=1 tar czf "$kit" --exclude anchors --exclude engines --exclude __pycache__ box games $([ -d private ] && echo private) -C .. rleval; put "$kit" /root/kit.tar.gz; rm -f "$kit"
   on sh -c "'mkdir -p /opt/kit && tar xzf /root/kit.tar.gz -C /opt/kit'"
   box setup
   echo "Ready. The machine is billing now and stops itself in $MAX_HOURS hours." ;;
-run)      # run MODEL HOURS MAX_USD [TASK]
-  case "${5:-improve}" in improve|scratch|catan|catan-improve|catan-value|go) ;; *) echo "The task is go, improve, scratch, catan, catan-improve or catan-value"; exit 1 ;; esac
-  [ $# -ge 4 ] || { echo "run MODEL HOURS MAX_USD [TASK], e.g. run opus 2 20 scratch"; exit 1; }
-  box run "$2" "$3" "$4" "${5:-improve}" ;;
+run)      # run MODEL HOURS MAX_USD GAME/TASK [papers]
+  [ $# -ge 5 ] || { echo "run MODEL HOURS MAX_USD GAME/TASK [papers], e.g. run opus 2 20 go/scratch"; exit 1; }
+  box run "${@:2}" ;;
 status)   box status ;;
 grade)    # grade RUN_NAME DEALS
   [ $# -eq 3 ] || { echo "grade RUN_NAME DEALS (names are in status)"; exit 1; }
   s=$(seed); echo "$(date -u +%FT%TZ) $2 seed=$s deals=$3" >> results/seeds.txt
   box grade "$2" "$s" "$3" ;;
-anchor)   # anchor DEALS
-  s=$(seed); echo "$(date -u +%FT%TZ) anchor seed=$s deals=${2:-3920}" >> results/seeds.txt
-  put private/r46.tar.gz /root/r46.tar.gz 0600
-  box anchor "$s" "${2:-3920}" ;;
+anchor)   # anchor GAME/TASK DEALS
+  [ $# -eq 3 ] || { echo "anchor GAME/TASK DEALS, e.g. anchor shengji/improve 3920"; exit 1; }
+  s=$(seed); echo "$(date -u +%FT%TZ) anchor $2 seed=$s deals=$3" >> results/seeds.txt
+  put "private/anchors/${2/\//-}.tar.gz" /root/anchor.tar.gz 0600
+  box anchor "$2" "$s" "$3" ;;
 pull)
   on sh -c "'tar czf /root/out.tar.gz -C /srv out'"
   t="results/out-$(date +%Y%m%d-%H%M%S).tar.gz"

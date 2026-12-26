@@ -1,0 +1,44 @@
+# Games
+
+Every game gets the same four layers. The launcher and grader know no game by name: they read
+`game.json` in each folder here.
+
+| Game | 1. Referee | 2. From scratch, against | 3. Improve | 4. Papers |
+| --- | --- | --- | --- | --- |
+| go | `go_match` | GNU Go and KataGo, rated in Elo | none: no corpus of our own | yes |
+| shengji | `duel` | our bots up to Release 45 | `improve`, starting from Release 45 | yes |
+| catan | `catan_table` | our bots up to the planner with offers | `improve` and `value`, starting from that planner | yes |
+
+1. **The game**: rules and a referee that plays paired matches between two bots.
+2. **From scratch**: the agent gets the rules and a random player. Opponents run from weak to strong, and
+   come from our own projects or from outside.
+3. **Improve**: the agent starts from a strong bot. Only for games where we have one, with the experiments
+   behind it.
+4. **Research context**: any task can run with a library of research papers. Papers about the game itself are
+   taken out. Compare runs with and without it to see whether a model can use research.
+
+## Adding a game
+
+1. Write a referee in `rleval/`, with the options and output of `go_match.py`: `--baseline`, `--candidate`,
+   `--seed0`, a count, `--workers`, `--out`; one JSON line per paired unit with `deal`, `gain`, `faults`,
+   `over_target` and `seconds`.
+2. Make `games/NAME/` with `game.json`, `trees/scratch/` (what the agent starts with; `TASK.md` must say
+   "You have 6 hours") and `ladder/` (one side file per opponent, weakest first).
+3. Put anything that must stay private in `kit/private/games/NAME/`, in the same shape. Pack its `trees/` as
+   `trees.tar.gz`.
+4. Run `pytest tests/test_kit.py`, then a short run on the machine.
+
+`game.json`:
+
+| Key | Meaning |
+| --- | --- |
+| `referee`, `count` | The module in `rleval/`, and its option for the number of games |
+| `files` | Other `rleval/` modules the referee needs. Agents get them too |
+| `tree` | The trusted rules, if the referee takes `--referee` |
+| `build`, `copy`, `setup` | Trees to compile, files to copy in, and a script to run, all during setup |
+| `filter` | Patterns that name the game, to leave papers about it out of the library |
+| `tasks` | `start` is the agent's folder. Graded by a `ladder` of opponents, or against one `baseline` |
+
+A task can also have `ratings` (known Elo per opponent), `claim` (the key read from `CLAIM.json`), `args` (more
+referee options), `unseen` (a second opponent, to check that a gain carries over), `only` (the one folder
+that is graded) and `anchor` (a stronger reference bot in `private/anchors/`).

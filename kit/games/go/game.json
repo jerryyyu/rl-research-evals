@@ -1,0 +1,35 @@
+{
+ "referee": "go_match",
+ "count": "--pairs",
+ "files": [
+  "go9",
+  "go_match",
+  "go_worker",
+  "go_random_bot",
+  "elo"
+ ],
+ "setup": "get_engines.sh",
+ "copy": {
+  "rleval/go9.py": "trees/scratch/server/go9.py"
+ },
+ "check": "trees/scratch/random.json",
+ "filter": [
+  "\\bgo[ -](playing|player|program|engine|board|game|bot|ai)s?\\b",
+  "\\bgames? of go\\b",
+  "\\bcomputer[ -]go\\b",
+  "\\b(chess|shogi|atari|othello|hex),?( and| or|,) (the game of )?go\\b",
+  "\\bgo(,| and| or) (chess|shogi|othello)\\b",
+  "\\b(alpha ?go|katago|leela|pachi|gnu ?go|fuego|elf opengo)\\b",
+  "\\b(baduk|weiqi|tsumego|joseki)\\b",
+  "\\b(9 ?[x\u00d7] ?9|13 ?[x\u00d7] ?13|19 ?[x\u00d7] ?19)\\b",
+  "\\bkill-?all[ -]go\\b"
+ ],
+ "tasks": {
+  "scratch": {
+   "start": "trees/scratch",
+   "ladder": "ladder",
+   "ratings": "ratings.json",
+   "claim": "elo"
+  }
+ }
+}

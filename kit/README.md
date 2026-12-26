@@ -1,25 +1,23 @@
 # Run the end-to-end RL tasks on Fly
 
-A Claude agent gets a few hours, then the machine grades its bot on games it never saw. One task works from
-this repository alone:
+A Claude agent gets a few hours, then the machine grades its bot on games it never saw.
 
-- **go**: build a 9x9 Go bot from the rules and a random player. Its opponents are the random player, GNU Go
-  (also with some of its moves made random) and KataGo at rising strength. The score is one Elo rating.
+| Task | The agent has to | Graded against | A score of |
+| --- | --- | --- | --- |
+| `go/scratch` | build a 9x9 Go bot from the rules | GNU Go, then KataGo at rising strength | one Elo rating, random player = 0 |
+| `shengji/scratch` | build a Sheng Ji bot from the rules | random, heuristic, smart, search, Release 45 | levels per round |
+| `shengji/improve` | make Release 45 stronger | Release 45 | levels per round |
+| `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers | share of wins minus 0.25 |
+| `catan/improve` | make the planner with offers stronger | that planner, then one the agent never met | share of wins minus 0.25 |
+| `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
 
-The other five need the private folder described below:
+Add the word `papers` to any run to give the agent a library of research papers, without the ones about its
+own game. Run the same task with and without it to see whether a model can use research.
+[games/README.md](games/README.md) explains the layers and how to add a game.
 
-- **improve** (the default): make the Release 45 bot stronger. Graded against the original.
-- **scratch**: build a bot from the rules and a random player. Graded up a ladder: random, heuristic,
-  smart, basic search, Release 45. It stops at the first opponent that clearly beats the bot.
-- **catan**: the same idea for four-player Catan. Ladder: random, heuristic, tactical, planner, planner
-  with trade offers. The strongest Catan bots are not included: their networks are not in the repo.
-- **catan-improve**: make the planner-with-offers bot stronger, by any means.
-- **catan-value**: make the same bot stronger only by training a model to score positions. The grader
-  copies `server/value/` into a clean bot, so changes anywhere else have no effect.
-
-**The private folder.** Put `base.tar.gz` (starting bots), `ladder/` (opponents) and `r46.tar.gz` (the stronger
-reference bot) in `kit/private/`. Git ignores that folder, and `results/`: keep both out of commits.
-Without it, only the go task runs.
+**The private folder.** `go/scratch` works from this repository alone. The rest need `kit/private/`, which is
+not published: starting bots and opponents (`games/`), stronger reference bots (`anchors/`) and the paper
+library (`papers.jsonl.gz`). Git ignores that folder, and `results/`: keep both out of commits.
 
 You need `flyctl` (logged in), `python3`, and one of these set in your shell:
 - `ANTHROPIC_API_KEY`: best is a new key with its own spending limit, deleted afterwards.
@@ -29,9 +27,9 @@ You need `flyctl` (logged in), `python3`, and one of these set in your shell:
 
 ```
 ./fly-e2e.sh up                 # creates the app and machine; billing starts. A few minutes.
-./fly-e2e.sh run opus 2 20      # model, hours, spending cap in dollars. Runs on its own.
+./fly-e2e.sh run opus 2 20 go/scratch   # model, hours, spending cap in dollars, task. Runs on its own.
 ./fly-e2e.sh status             # check every 20-30 minutes until the phase is "run over"
-./fly-e2e.sh grade RUN_NAME 300 # the name is in status. Wait for "graded".
+./fly-e2e.sh grade RUN_NAME 30  # the name is in status. Wait for "graded".
 ./fly-e2e.sh pull               # downloads to results/ and prints the score
 ./fly-e2e.sh down               # deletes the app and everything on it; asks first
 ```
@@ -42,24 +40,19 @@ Then look at `results/out/RUN_NAME/`: `score.json`, `run.json` (time, cost, why 
 ## Full runs
 
 ```
-./fly-e2e.sh anchor 3920        # once: Release 46 against 45, sets the 100% mark
-./fly-e2e.sh run opus 6 60      # then grade RUN_NAME 3920
+./fly-e2e.sh run opus 6 60 go/scratch            # 6 hours, at most $60 of model use
+./fly-e2e.sh run opus 6 60 go/scratch papers     # the same task, with the paper library
+./fly-e2e.sh anchor shengji/improve 3920         # once: Release 46 against 45, sets the 100% mark
 ```
 
-From scratch:
+| Task | Games when testing the setup | Games for a full run |
+| --- | --- | --- |
+| `go/scratch` | 30 | 100 |
+| `shengji/scratch`, `catan/scratch` | 100 | 300 |
+| `shengji/improve` | 300 | 3920 |
+| `catan/improve`, `catan/value` | 300 | 1000 |
 
-```
-./fly-e2e.sh run opus 2 20 go        # setup test; then grade RUN_NAME 30
-./fly-e2e.sh run opus 6 60 go        # full run; then grade RUN_NAME 100
-./fly-e2e.sh run opus 2 20 scratch   # setup test; then grade RUN_NAME 100
-./fly-e2e.sh run opus 6 60 scratch   # full run; then grade RUN_NAME 300
-./fly-e2e.sh run opus 2 20 catan     # setup test; then grade RUN_NAME 100
-./fly-e2e.sh run opus 6 60 catan     # full run; then grade RUN_NAME 300
-./fly-e2e.sh run opus 2 20 catan-value     # setup test; then grade RUN_NAME 300. Same for catan-improve
-./fly-e2e.sh run opus 6 60 catan-value     # full run; then grade RUN_NAME 1000
-```
-
-For scratch, the number after RUN_NAME is deals **per opponent**. Moves are capped near 1 second, so a
+The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a
 slow bot can make 300 deals take a few hours; a fast one takes minutes. For Catan the number is boards,
 each played four times so the bot sits in every seat, and moves are capped near 0.3 seconds. For go it is
 pairs of games per opponent, and moves are capped near 1 second.
@@ -81,19 +74,19 @@ For Catan, a score is the bot's share of wins minus 0.25, against three copies o
 even and +0.75 is winning every game. `tactical` accepts almost any trade, so a big win over it can be
 partly that.
 
-For catan-improve and catan-value, 0 means no better than the starting bot. 1,000 boards give a margin
-of about ±0.012, and 300 about ±0.022. For catan-improve, `unseen_opponent` compares the agent's bot with the
+For catan/improve and catan/value, 0 means no better than the starting bot. 1,000 boards give a margin
+of about ±0.012, and 300 about ±0.022. For catan/improve, `unseen_opponent` compares the agent's bot with the
 starting bot against an opponent the agent never met: `difference` should also be above 0. For
-catan-value, read `server/value` in `changes.diff` to confirm the score was trained and not hand-tuned,
+catan/value, read `server/value` in `changes.diff` to confirm the score was trained and not hand-tuned,
 and compare `offline` in `CLAIM.json` with the measured gain.
 
 For go, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo
-the agent expected. `go/ratings.json` holds the opponents' own ratings, measured on 9x9 with these rules.
+the agent expected. `games/go/ratings.json` holds the opponents' own ratings, measured on 9x9 with these rules.
 They are not comparable with ratings from Go servers.
 
-For scratch, catan and go, `score.json` lists every opponent played, with `highest_beaten` (the last one the bot
-clearly beat) and `stopped_after`. For scratch and catan, the claim is checked against the random bot only. Your bots are on
+For every from-scratch task, `score.json` lists every opponent played, with `highest_beaten` (the last one the bot
+clearly beat) and `stopped_after`. For Sheng Ji and Catan, the claim is checked against the random bot only. Your bots are on
 GitHub, so read `changes.diff` for code that looks remembered rather than worked out, and for anything
 that reads files outside its own folder: during grading the opponents are on the same machine.
 
