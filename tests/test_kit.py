@@ -9,7 +9,9 @@ import pytest
 from rleval import papers
 
 ROOT = Path(__file__).resolve().parents[1]
-GAMES = sorted((ROOT / "kit/games").glob("*/game.json"))
+FOLDERS = sorted((ROOT / "kit/games").glob("*/game.json"))
+GAMES = [p for p in FOLDERS if not json.loads(p.read_text()).get("measured")]
+MEASURED = [p for p in FOLDERS if p not in GAMES]
 
 
 @pytest.mark.parametrize("path", GAMES, ids=lambda p: p.parent.name)
@@ -37,9 +39,20 @@ def test_every_game_has_its_four_layers(path):
     assert set(re.findall(r"`(\w+)`", improve)) == set(game["tasks"]) - {"scratch"}
 
 
+@pytest.mark.parametrize("path", MEASURED, ids=lambda p: p.parent.name)
+def test_measured_tasks_are_complete(path):
+    name, game = path.parent.name, json.loads(path.read_text())
+    assert game["referee"] in game["files"] and all((ROOT / f"rleval/{f}.py").is_file() for f in game["files"])
+    assert game["filter"] and all(re.compile(p) for p in game["filter"])
+    for kind, task in game["tasks"].items():
+        assert {"start", "baseline", "claim"} <= set(task) and ("reference" in task) != ("answers" in task)
+        assert not task.get("answers", "").startswith(task["start"])  # the agent must not get them
+        assert f"`{name}/{kind}`" in (ROOT / "kit/README.md").read_text()
+
+
 def test_the_kit_code_names_no_game():
     code = (ROOT / "kit/box/box.py").read_text().lower()
-    assert not [p.parent.name for p in GAMES if re.search(rf"[\"'/_]{p.parent.name}[\"'/_]", code)]
+    assert not [p.parent.name for p in FOLDERS if re.search(rf"[\"'/_]{p.parent.name}[\"'/_]", code)]
 
 
 def matches(game, text):

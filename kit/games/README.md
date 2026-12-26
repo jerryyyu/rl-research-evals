@@ -18,6 +18,22 @@ Every game gets the same four layers. The launcher and grader know no game by na
 4. **Research context**: any task can run with a library of research papers. Papers about the game itself are
    taken out. Compare runs with and without it to see whether a model can use research.
 
+## Tasks without opponents
+
+`speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
+each task in them borrows a game that is already here.
+
+- **`speed/shengji`**: the agent makes a strong bot faster. The bot must choose the original's cards at every position that
+  counts, or it scores 0. Positions are generated from the grading seed, and those where a tiny change in the networks'
+  outputs changes the move do not count. The original and the new bot take turns on one core, and processor
+  time on every core counts.
+- **`loss/catan`**: the agent trains on a fixed set of games. Its model gets hidden positions in a sealed process, and a separate
+  one that knows the winners scores its answers.
+
+Both scores run from 0, the starting files, to 1, a solution of our own that agents never see. They are not capped: a
+better answer than ours scores above 1. The speed score is logarithmic, so doubling the speed is worth the same at any point.
+`score.json` also has the raw numbers.
+
 ## Stronger opponents
 
 When agents beat every opponent of a from-scratch task, add their bots as new ones:
@@ -46,6 +62,10 @@ after stay comparable for each opponent. Go and chess opponents need a measured 
 | `filter` | Patterns that name the game, to leave papers about it out of the library |
 | `test` | The match every task of this game ends with: a `baseline` and a number of `games`. Leave it out if `ratings` already give every bot one number |
 | `tasks` | `start` is the agent's folder. Graded by a `ladder` of opponents, or against one `baseline` |
+
+With `"measured": true`, the referee runs in the box and writes one file, then runs again outside with `--summarize FILE` and prints
+the score. Such a game has no `test`, `ladder` or `ratings`. It can have `check`, the count for the test during setup. Its tasks have `baseline`, passed on as it is,
+`reference`, the result that scores 1, and `answers`, a file only the second step can read. In `args`, `@` marks a file in the game's folder.
 
 A task can also have `equal_time` (a second match at the opponent's own speed; the referee must take `--pace`), `ratings` (known Elo per opponent), `claim` (the key read from `CLAIM.json`), `args` (more
 referee options), `test_args` (options for the final `test`, which ignores `args`), `unseen` (a second opponent, to check that a gain carries over), `only` (the one folder

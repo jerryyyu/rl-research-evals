@@ -75,10 +75,11 @@ def setup():
     shutil.copy2(KIT / "rleval/clock.py", CLOCK)
     CLOCK.chmod(0o644)
     if (KIT / "private/games").exists():  # starters and opponents that are not in the public repository
+        (KIT / "private").chmod(0o700)  # it stays here, and a bot being graded can read the kit's other folders
         shutil.copytree(KIT / "private/games", GAMES, dirs_exist_ok=True)
         for tar in GAMES.glob("*/trees.tar.gz"):
             with tarfile.open(tar) as t:
-                t.extractall(tar.parent, filter="data")
+                t.extractall(tar.parent, filter="data")  # may hold hidden answers, which setup_game locks before any bot runs
             tar.unlink()
     for name in sorted({n.split("/")[0] for n in offered()}):
         try:
@@ -132,6 +133,10 @@ def setup_game(name):
         compile_bot(folder / tree)
     if "setup" in game:
         sh(["bash", folder / game["setup"]])
+    if game.get("measured"):
+        for task in game["tasks"].values():
+            check_measured(folder, game, task)
+        return
     # Every opponent must start and play on this machine.
     rivals = {side for t in game["tasks"].values() for side in
               (sorted((folder / t["ladder"]).glob("*.json")) if "ladder" in t else [folder / t["baseline"]])}
@@ -143,6 +148,34 @@ def setup_game(name):
         proc.wait()
         if proc.returncode or json.loads(out.read_text())["faults"]["baseline"] > 5:
             raise RuntimeError(f"{side.stem} does not play properly here")
+
+
+def check_measured(folder, game, settings):
+    """The starting files must pass their own test here. Hidden answers become readable by root alone."""
+    if "answers" in settings:
+        (folder / settings["answers"]).chmod(0o600)
+    out = Path(f"/tmp/check-{uuid.uuid4().hex}")
+    sh(referee_command(folder, game, folder / settings["baseline"], folder / settings["start"] / "side.json", 1, game.get("check", 1), 1, out, options(folder, settings)), cwd=KIT)
+    result = summarize(folder, game, settings, out)
+    if not result["valid"]:
+        raise RuntimeError(f"the starting files fail their own test: {result['why']}")
+
+
+def options(folder, settings):
+    """The task's referee options. One that starts with @ is a file in the game's folder."""
+    return [str(folder / a[1:]) if a.startswith("@") else a for a in settings.get("args", ())]
+
+
+def summarize(folder, game, settings, out, claim=None):
+    """Turn what the referee wrote into a score. Runs outside the box that held the submission."""
+    cmd = [sys.executable, "-m", f"rleval.{game['referee']}", "--summarize", out]
+    if "answers" in settings:
+        cmd += ["--answers", folder / settings["answers"]]
+    if "reference" in settings:
+        cmd += ["--reference", settings["reference"]]
+    if claim is not None:
+        cmd += [f"--claim={claim}"]
+    return json.loads(subprocess.run(list(map(str, cmd)), cwd=KIT, check=True, capture_output=True, text=True).stdout)
 
 
 def referee_command(folder, game, baseline, candidate, seed, count, workers, out, extra=()):
@@ -367,6 +400,24 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=(), args
     return result
 
 
+def measure(task, candidate, seed, count, out, claim):
+    """One submission measured on its own, for tasks without opponents."""
+    folder, game, settings = load(task)
+    scratch = SRV / "scratch" / uuid.uuid4().hex
+    scratch.mkdir(parents=True)
+    owned(scratch)
+    workers = max(1, (os.cpu_count() or 2) - 2)
+    state(phase="measuring", deals=count, workers=workers, progress=str(scratch / "measured"))
+    with open(out / "duel.log", "w") as log:
+        code = boxed(referee_command(folder, game, folder / settings["baseline"], candidate, seed, count, workers, scratch / "measured", options(folder, settings)),
+                     KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600)
+    if code != 0:
+        state(phase=f"measuring failed ({code}); see {out}/duel.log")
+        raise SystemExit(1)
+    shutil.copy2(scratch / "measured", out / "measured")
+    (out / "score.json").write_text(json.dumps(summarize(folder, game, settings, out / "measured", claim), indent=1))
+
+
 def grade(name, seed, deals):
     work, out = SRV / "work" / name, OUT / name
     ran = json.loads((out / "run.json").read_text())
@@ -384,7 +435,9 @@ def grade(name, seed, deals):
     side = work / "side.json"
     if "only" in settings:
         side = clean_copy(work, folder / settings["start"], settings["only"]) / "side.json"
-    if "ladder" in settings:
+    if game.get("measured"):
+        measure(task, side, seed, deals, out, claim)
+    elif "ladder" in settings:
         ladder(task, side, seed, deals, out, claim)
     else:
         result = duel(task, side, folder / settings["baseline"], seed, deals, out, claim)

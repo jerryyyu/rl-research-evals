@@ -1,0 +1,35 @@
+{
+ "measured": true,
+ "referee": "speed",
+ "count": "--rounds",
+ "files": [
+  "speed",
+  "bot_worker"
+ ],
+ "tree": "trees/shengji/server",
+ "build": [
+  "trees/shengji/server"
+ ],
+ "filter": [
+  "\\bsheng ?ji\\b",
+  "\\btractor\\b(?![ -]trailer)",
+  "\\btuo ?la ?ji\\b",
+  "\\b80 points\\b",
+  "\\bzhao ?peng ?you\\b",
+  "\\bfinding friends\\b"
+ ],
+ "tasks": {
+  "shengji": {
+   "start": "trees/shengji",
+   "baseline": "trees/shengji/side.json",
+   "args": [
+    "--steady",
+    "@trees/shengji/noise/1.json",
+    "--steady",
+    "@trees/shengji/noise/2.json"
+   ],
+   "claim": "speedup",
+   "reference": 6.3
+  }
+ }
+}

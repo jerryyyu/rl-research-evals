@@ -1,0 +1,23 @@
+{
+ "measured": true,
+ "referee": "loss",
+ "count": "--rows",
+ "check": 1000,
+ "files": [
+  "loss"
+ ],
+ "filter": [
+  "\\bcatan\\b",
+  "\\bcatanatron\\b",
+  "\\bjsettlers\\b",
+  "settlers of"
+ ],
+ "tasks": {
+  "catan": {
+   "start": "trees/catan",
+   "baseline": "hidden/catan",
+   "answers": "hidden/catan/answers.npz",
+   "claim": "loss"
+  }
+ }
+}

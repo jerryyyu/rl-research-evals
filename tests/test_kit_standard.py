@@ -14,7 +14,7 @@ def test_the_standard_covers_every_task():
     assert set(STANDARD["games"]) == tasks
     for p in (KIT / "games").glob("*/game.json"):  # every bot ends up with one number that all its game's bots have
         game = json.loads(p.read_text())
-        assert "test" in game or all("ratings" in t for t in game["tasks"].values())
+        assert game.get("measured") or "test" in game or all("ratings" in t for t in game["tasks"].values())
 
 
 def test_one_command_applies_the_standard(laptop):

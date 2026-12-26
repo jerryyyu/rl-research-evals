@@ -11,6 +11,8 @@
   "shengji/improve": 1000,
   "catan/scratch": 300,
   "catan/improve": 1000,
-  "catan/value": 1000
+  "catan/value": 1000,
+  "speed/shengji": 40,
+  "loss/catan": 0
  }
 }

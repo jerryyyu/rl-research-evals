@@ -12,6 +12,9 @@ An agent (Claude Code, or Codex for `gpt-` models) gets a few hours, then the ma
 | `catan/improve` | make the planner with offers stronger | that planner, then one the agent never met | share of wins minus 0.25 |
 | `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
 
+| `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
+| `loss/catan` | train a model that predicts who wins, from a fixed set of games | new games by the same bots | 0 at the starting model's log loss, 1 at our reference's |
+
 Add the word `papers` to any run to give the agent a library of research papers, without the ones about its
 own game. Run the same task with and without it to see whether a model can use research.
 [games/README.md](games/README.md) explains the layers and how to add a game.
@@ -105,6 +108,8 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
 | `shengji/improve` | 300 | 1000 |
 | `catan/improve`, `catan/value` | 300 | 1000 |
+| `speed/shengji` (rounds) | 10 | 40 |
+| `loss/catan` (positions) | 1000 | 24000 |
 
 The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a
 slow bot can make 300 deals take a few hours; a fast one takes minutes. For Catan the number is boards,
