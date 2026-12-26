@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 import numpy as np
-
-from .forecast import read_jsonl
 
 
 def summarize(levels, *, anchor: float | None = None, claim: float | None = None,
@@ -42,7 +41,8 @@ def main() -> None:
     ap.add_argument("--anchor", type=float, help="reference bot's gain over the starting bot")
     ap.add_argument("--claim", type=float, help="gain the agent said it achieved")
     args = ap.parse_args()
-    rows = read_jsonl(args.duel)
+    # Read here, not through rleval.forecast: task folders ship this file without that one.
+    rows = [json.loads(line) for line in Path(args.duel).read_text().splitlines() if line.strip()]
     if len({r["deal"] for r in rows}) != len(rows):
         raise SystemExit("a deal appears twice")
     out = summarize([r["levels"] for r in rows], anchor=args.anchor, claim=args.claim)
