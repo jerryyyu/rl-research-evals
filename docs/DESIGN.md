@@ -89,6 +89,21 @@ almost any trade it is offered, so part of a large win over it can be that weakn
 A bot gets its seat's view and the events its seat may know, never the game itself. After 40 decisions
 in a turn the referee ends the turn, so a bot cannot stall by offering trades.
 
+### Two more Catan tasks: improve a bot, and train a value model
+
+Both start from the same planner, which searches its own turn and scores positions with a hand-written
+formula, and both are scored against three copies of it.
+
+- **Improve:** anything goes. The result also plays an opponent the agent never met, on the same
+  boards as the starting bot. A gain that disappears there was a trick against one opponent.
+- **Value model:** only the position score may change, and it must be learned from games. The grader
+  copies that one folder into a clean bot, so nothing else can explain a gain. This is the closest
+  task here to everyday RL research: make data, train, integrate, and show that play improved.
+
+The value task has a known trap. In the project's history, learned scores that predicted winners
+better than the formula made the bot lose more games. The agent is told to report its offline result
+next to its claimed gain, so the two can be compared.
+
 ## Checks before testing any model
 
 - **Null:** the starter against itself. Identical bots mirror each other, so the result should be

@@ -10,6 +10,7 @@ of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
 | Hands-on | Decides in 30 minutes whether an experiment's code is sound, and fixes it if not | Builder and grader here; 6 tasks, private |
 | End-to-end | Has 6 hours to make a bot stronger, and says by how much | Builder, referee and statistics here; starter bot, private |
 | From scratch | Has 6 hours to build a Sheng Ji or Catan bot from the rules alone, and says how good it is | Referees and random bots here; starters and opponents, private |
+| Catan: improve a bot, or train a value model | Has 6 hours to make a planner win more, by any means or only with a learned position score | Referee here; starters, private |
 
 Most of the weight belongs on the end-to-end layer. Forecasts are cheap screening, and hands-on
 tasks explain why a model does well or badly. Report the layers separately.
