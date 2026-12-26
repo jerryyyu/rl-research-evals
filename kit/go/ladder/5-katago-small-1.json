@@ -1,0 +1,6 @@
+{
+ "tree": "..",
+ "policy": "kata:b6c96:1",
+ "factory": "engine_bot:make_bot",
+ "env": {}
+}

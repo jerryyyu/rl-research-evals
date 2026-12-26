@@ -1,0 +1,6 @@
+{
+ "tree": "..",
+ "policy": "gnugo:1:0.3",
+ "factory": "engine_bot:make_bot",
+ "env": {}
+}

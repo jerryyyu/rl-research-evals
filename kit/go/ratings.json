@@ -1,0 +1,9 @@
+{
+ "1-random": 0,
+ "2-gnugo-60pct-random": 678,
+ "3-gnugo-30pct-random": 1124,
+ "4-gnugo": 1778,
+ "5-katago-small-1": 2228,
+ "6-katago-small-16": 2550,
+ "7-katago-medium-64": 3036
+}

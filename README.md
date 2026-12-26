@@ -11,6 +11,7 @@ of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
 | End-to-end | Has 6 hours to make a bot stronger, and says by how much | Builder, referee and statistics here; starter bot, private |
 | From scratch | Has 6 hours to build a Sheng Ji or Catan bot from the rules alone, and says how good it is | Referees and random bots here; starters and opponents, private |
 | Catan: improve a bot, or train a value model | Has 6 hours to make a planner win more, by any means or only with a learned position score | Referee here; starters, private |
+| From scratch: 9x9 Go | Has 6 hours to build a Go bot from the rules alone. Rated in Elo against GNU Go and KataGo | All here |
 
 Most of the weight belongs on the end-to-end layer. Forecasts are cheap screening, and hands-on
 tasks explain why a model does well or badly. Report the layers separately.
@@ -39,6 +40,12 @@ python -m rleval.handson build --spec private/e2e/tasks.json --repo ../shengji -
 python -m rleval.duel --referee BASE/server --baseline BASE/side.json \
     --candidate runs/e2e/E1/side.json --seed0 SECRET --deals 3920 --workers 8 --out runs/duel.jsonl
 python -m rleval.paired runs/duel.jsonl --anchor 0.2284 --claim 0.05
+
+# From scratch, Go: engines are downloaded; a rating from several matches
+bash kit/go/get_engines.sh
+python -m rleval.go_match --baseline kit/go/ladder/4-gnugo.json --candidate side.json \
+    --seed0 SECRET --pairs 100 --workers 8 --out runs/gnugo.jsonl
+python -m rleval.elo kit/go/ratings.json 4-gnugo=runs/gnugo.jsonl
 
 # From scratch, Catan: one bot against three copies of an opponent, from every seat
 python -m rleval.catan_table --referee CATAN/server --baseline opponent.json \

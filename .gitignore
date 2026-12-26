@@ -5,3 +5,5 @@ __pycache__/
 # Questions, answers and hidden checks never belong in this public repository.
 private/
 runs/
+kit/results/
+kit/go/engines/
