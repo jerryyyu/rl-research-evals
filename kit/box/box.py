@@ -1,6 +1,6 @@
 """Runs on the Fly machine. The laptop script calls it; you should not need to.
 
-setup | run MODEL HOURS BUDGET GAME/TASK [papers] | grade NAME SEED DEALS | anchor GAME/TASK SEED DEALS | status
+setup | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS | anchor GAME/TASK SEED DEALS | status
 """
 import fcntl, json, os, shutil, subprocess, sys, tarfile, time, uuid
 from pathlib import Path
@@ -19,6 +19,7 @@ abstracts. There are too many to read: search them. Papers about this game were 
 """
 CLAUDE_VERSION = "2.1.358"
 UID = 1500
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def load(task):
@@ -174,7 +175,7 @@ def spent(log):
     return sum(cost.values())
 
 
-def run(model, hours, budget, task_name, papers=None):
+def run(model, hours, budget, task_name, effort, papers=None):
     folder, _, settings = load(task_name)
     start_tree = folder / settings["start"]
     name = f"{task_name.replace('/', '-')}{'-papers' if papers else ''}-{model}-{time.strftime('%m%d-%H%M%S')}"
@@ -202,7 +203,7 @@ def run(model, hours, budget, task_name, papers=None):
     end, sid, log, turn = start + seconds, str(uuid.uuid4()), out / "agent.jsonl", 0
     env.update(EVAL_STARTED=str(int(start)), EVAL_ENDS=str(int(end)))
     clock = subprocess.run([sys.executable, str(CLOCK), "settings"], check=True, capture_output=True, text=True).stdout.strip()
-    state(phase="running", name=name, task=task_name, model=model, started=start, ends=end, budget=budget, spent=0)
+    state(phase="running", name=name, task=task_name, model=model, effort=effort, started=start, ends=end, budget=budget, spent=0)
     why = "time up"
     short = 0
     while (left := end - time.time()) > 30:
@@ -220,7 +221,7 @@ def run(model, hours, budget, task_name, papers=None):
         with open(log, "a") as f:
             code = boxed(["claude", "-p", prompt, "--model", model, *(["--resume", sid] if turn else ["--session-id", sid]),
                           "--tools", "Bash,Read,Edit,Write,Glob,Grep", "--dangerously-skip-permissions",
-                          "--strict-mcp-config", "--setting-sources", "", "--settings", clock, "--max-budget-usd", f"{money:.2f}",
+                          "--strict-mcp-config", "--setting-sources", "", "--settings", clock, "--effort", effort, "--max-budget-usd", f"{money:.2f}",
                           "--output-format", "stream-json", "--verbose"], work, env, f, left, gate=True, home=home)
         turn += 1
         state(spent=round(spent(log), 2), turns=turn)
@@ -237,10 +238,22 @@ def run(model, hours, budget, task_name, papers=None):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "hours": float(hours), "ended": why, "turns": turn,
-            "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(spent(log), 2)}
+    info = {"name": name, "task": task_name, "papers": bool(papers), "model": model, "effort": effort, "hours": float(hours), "ended": why, "turns": turn,
+            "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(spent(log), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     (out / "run.json").write_text(json.dumps(info, indent=1))
     state(phase="run over", ended=why)
+
+
+def save_bot(work, tar):
+    """Keep the whole finished bot. changes.diff leaves out trained networks and compiled code, and the machine is deleted."""
+    library = f"{work.name}/papers"
+    try:
+        with tarfile.open(tar, "w:gz", compresslevel=1) as t:
+            t.add(work, arcname=work.name, filter=lambda f: None if f.name == library or f.name.endswith("__pycache__") else f)
+        return f"{tar.name}, {tar.stat().st_size / 1e6:.0f} MB"
+    except (OSError, tarfile.TarError) as exc:  # a full disk must not stop the run from being graded
+        tar.unlink(missing_ok=True)
+        return f"not saved: {exc}"
 
 
 def duel(task, candidate, baseline, seed, deals, out, claim=None):
@@ -414,7 +427,9 @@ def main():
             raise SystemExit(f"No task {task!r} here. Ready: {', '.join(offered())}")
         if cmd == "anchor" and not load(task)[2].get("anchor"):
             raise SystemExit(f"{task} has no anchor.")
-        if len(args) > 4 and (args[4] != "papers" or not LIBRARY.exists()):
+        if cmd == "run" and (len(args) < 5 or args[4] not in EFFORTS):
+            raise SystemExit(f"Effort must be one of: {', '.join(EFFORTS)}")
+        if len(args) > 5 and (args[5] != "papers" or not LIBRARY.exists()):
             raise SystemExit("The last word can only be papers, and needs private/papers.jsonl.gz.")
     with open(SRV / "lock", "w") as lock:  # one job at a time: load changes move timing
         try:

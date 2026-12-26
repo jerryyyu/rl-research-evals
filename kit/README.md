@@ -35,8 +35,9 @@ You need `flyctl` (logged in), `python3`, and one of these set in your shell:
 ./fly-e2e.sh down               # deletes the app and everything on it; asks first
 ```
 
-Then look at `results/out/RUN_NAME/`: `score.json`, `run.json` (time, cost, why it ended),
-`changes.diff` (what the agent changed), `agent.jsonl` (everything it did) and `duel.log`.
+Then look at `results/APP/out/RUN_NAME/` (`APP` is your Fly app's name): `score.json`, `run.json` (time, cost, why it ended),
+`changes.diff` (what the agent changed), `agent.jsonl` (everything it did), `duel.log` and `bot.tar.gz` (the whole finished
+bot, with any trained networks).
 
 ## Full runs
 
@@ -94,8 +95,10 @@ that reads files outside its own folder: during grading the opponents are on the
 ## Settings
 
 Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGION` (iad),
-`SIZE` (performance-16x), `MEMORY` (32768), `MAX_HOURS` (12).
+`SIZE` (performance-16x), `MEMORY` (32768), `MAX_HOURS` (12). Set before `run`: `EFFORT` (medium).
 
+- **Every grade in a round uses the same games.** The first one picks a seed and saves it in `results/round-seed.txt`. Delete
+  that file to start a new round, and never show it to an agent. To grade from another folder, copy it there first.
 - The default app name starts `rl-evals5-`, so this kit never touches a machine from an earlier kit.
 - The machine stops itself after `MAX_HOURS`. **Anything not pulled is lost**, so raise it before
   `up` if you plan several runs: a 6-hour run plus full grading is about 8 hours.
@@ -107,7 +110,7 @@ Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGIO
 
 ## If something breaks
 
-- `status` shows the phase and the last error. `results/out/job.log` has the detail after `pull`.
+- `status` shows the phase and the last error. `results/APP/out/job.log` has the detail after `pull`.
 - `up` fails with "name already taken": set `APP` to something else.
 - `up` fails halfway: run `down`, then `up` again.
 - "gave up after repeated short turns": usually a bad key or no credit. See `agent.jsonl`.

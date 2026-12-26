@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 APP=${APP:-rl-evals5-$(id -un | tr -cd 'a-z0-9' | cut -c1-12)}
 SIZE=${SIZE:-performance-16x}; MEMORY=${MEMORY:-32768}; REGION=${REGION:-iad}
+EFFORT=${EFFORT:-medium}     # how hard the model thinks: low, medium, high, xhigh or max
 MAX_HOURS=${MAX_HOURS:-12}   # the machine turns itself off after this long, whatever happens
 FLY=$(command -v fly || command -v flyctl) || { echo "Install flyctl first: https://fly.io/docs/flyctl/install/"; exit 1; }
 mkdir -p results
@@ -12,7 +13,15 @@ machine() { "$FLY" machine list -a "$APP" -q | head -1 | tr -d '[:space:]'; }
 on() { "$FLY" ssh console -a "$APP" --machine "$(machine)" -q --pty=false -C "$*"; }
 put() { on rm -f "$2"; "$FLY" ssh sftp put -a "$APP" --machine "$(machine)" -q -m "${3:-0644}" "$1" "$2"; }
 box() { on /usr/local/bin/python3 /opt/kit/box/box.py "$@"; }
-seed() { python3 -c 'import secrets; print(secrets.randbelow(10**9) + 10**9)'; }
+# One seed for the whole round, so every model is graded on the same games. Agents never see it.
+seed() {
+  local f=results/round-seed.txt t
+  if [ ! -s "$f" ]; then
+    t=$(mktemp results/.seed.XXXXXX); python3 -c 'import secrets; print(secrets.randbelow(10**9) + 10**9)' > "$t"
+    ln "$t" "$f" 2>/dev/null || true; rm -f "$t"   # ln keeps the first one if two grades start together
+  fi
+  cat "$f"
+}
 
 case "${1:-help}" in
 up)
@@ -35,7 +44,7 @@ up)
   echo "Ready. The machine is billing now and stops itself in $MAX_HOURS hours." ;;
 run)      # run MODEL HOURS MAX_USD GAME/TASK [papers]
   [ $# -ge 5 ] || { echo "run MODEL HOURS MAX_USD GAME/TASK [papers], e.g. run opus 2 20 go/scratch"; exit 1; }
-  box run "${@:2}" ;;
+  box run "${@:2:4}" "$EFFORT" "${@:6}" ;;
 status)   box status ;;
 grade)    # grade RUN_NAME DEALS
   [ $# -eq 3 ] || { echo "grade RUN_NAME DEALS (names are in status)"; exit 1; }
@@ -48,10 +57,10 @@ anchor)   # anchor GAME/TASK DEALS
   box anchor "$2" "$s" "$3" ;;
 pull)
   on sh -c "'tar czf /root/out.tar.gz -C /srv out'"
-  t="results/out-$(date +%Y%m%d-%H%M%S).tar.gz"
+  d="results/$APP"; mkdir -p "$d"; t="$d/out-$(date +%Y%m%d-%H%M%S).tar.gz"   # a folder per app, so machines don't mix
   "$FLY" ssh sftp get -a "$APP" --machine "$(machine)" -q /root/out.tar.gz "$t"
-  tar xzf "$t" -C results && echo "Saved to results/out"
-  for f in results/out/*/score.json; do [ -f "$f" ] && { echo "== $f"; cat "$f"; echo; }; done; true ;;
+  tar xzf "$t" -C "$d" && echo "Saved to $d/out"
+  for f in "$d"/out/*/score.json; do [ -f "$f" ] && { echo "== $f"; cat "$f"; echo; }; done; true ;;
 down)     # deletes the app, its machine and everything on it
   echo "This deletes the Fly app '$APP' and everything on it. Pull results first."
   "$FLY" apps destroy "$APP" ;;
