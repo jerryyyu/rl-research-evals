@@ -120,6 +120,7 @@ def test_a_codex_run_hides_its_login_and_records_what_it_used(box, monkeypatch, 
         new = TOKEN[::-1]
         (home / "home/.codex/auth.json").write_text(json.dumps({"OPENAI_API_KEY": None, "tokens": {"access_token": new}}))
         (cwd / "server/notes.txt").write_text(f"old {TOKEN} new {new}")
+        (home / "tmp/copy").write_text(TOKEN)
         print(json.dumps({"type": "thread.started", "thread_id": "t1"}), file=log)
         print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": TOKEN}}), file=log)
         session(home, 1_000_000)
@@ -154,6 +155,20 @@ def test_a_codex_run_stops_at_its_cap(box, monkeypatch, login):
     assert info["ended"] == "budget spent" and info["spent_usd"] == 26.0
 
 
+def test_a_login_across_two_blocks_is_blanked(tmp_path):
+    for at in range(0, 200, 7):
+        (tmp_path / "f").write_bytes(b"." * at + TOKEN.encode() + b"." * 50)
+        assert codex.scrub([tmp_path], [TOKEN.encode()], block=64) == ["f"]
+        assert (tmp_path / "f").read_bytes() == b"." * at + b"x" * len(TOKEN) + b"." * 50
+
+
+def test_odd_session_files_do_not_stop_the_count(tmp_path):
+    session(tmp_path, 7)
+    bad = {"payload": {"type": "token_count", "info": {"total_token_usage": {"input_tokens": "many"}}}}
+    (tmp_path / f"home/.codex/sessions/rollout-y-{'1' * 36}.jsonl").write_text(json.dumps(bad) + "\n")
+    assert codex.usage(tmp_path / "none", tmp_path)["input_tokens"] == 7
+
+
 def test_the_login_never_follows_a_link(tmp_path, login):
     (tmp_path / "run/home").mkdir(parents=True)
     (tmp_path / "run/home/.codex").symlink_to(login.parent)
@@ -178,7 +193,9 @@ def test_the_box_can_be_stopped_by_a_watcher(box, monkeypatch, tmp_path):
     with open(tmp_path / "log", "w") as log:
         assert box.boxed(["x"], tmp_path, {}, log, 60, watch=lambda: "budget spent") == "budget spent"
         assert box.boxed(["x"], tmp_path, {}, log, .2) == "time up"
-    assert time.time() - began < 10
+        with pytest.raises(ZeroDivisionError):  # a broken watcher must not leave the agent running
+            box.boxed(["x"], tmp_path, {}, log, 60, watch=lambda: 1 / 0)
+    assert time.time() - began < 25
 
 
 def test_login_keeps_the_key_out_of_the_command(laptop):

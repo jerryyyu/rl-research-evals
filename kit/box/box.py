@@ -140,7 +140,7 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
     inner = f'ip link set lo up; {front}{hide}exec setpriv --reuid {UID} --regid {UID} --clear-groups --no-new-privs "$@"'
     full = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc",
             "bash", "-c", inner, "x", *map(str, cmd)]
-    outer = None
+    outer = proc = None
     try:
         if gate:
             outer = subprocess.Popen([sys.executable, KIT / "box/gate.py", "outer", sock],
@@ -157,10 +157,11 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
             except subprocess.TimeoutExpired:
                 reason = "time up" if time.monotonic() >= end else watch() if watch else None
                 if reason:
-                    proc.kill()
-                    proc.wait()
                     return reason
     finally:
+        if proc and proc.poll() is None:  # also when watch fails
+            proc.kill()
+            proc.wait()
         if outer:
             outer.kill()
 
@@ -221,11 +222,13 @@ def run(model, hours, budget, task_name, effort, papers=None):
     clock = subprocess.run([sys.executable, str(CLOCK), "settings"], check=True, capture_output=True, text=True).stdout.strip()
     state(phase="running", name=name, task=task_name, model=model, effort=effort, started=start, ends=end, budget=budget, spent=0)
     why = "time up"
-    short = 0
+    short = top = 0
 
     def bill():
-        if gpt:
-            return codex.cost(model, codex.usage(log, home))
+        nonlocal top
+        if gpt:  # never falls, even if the agent deletes Codex's session files
+            top = max(top, codex.cost(model, codex.usage(log, home)))
+            return top
         return spent(log) if log.exists() else 0
 
     while (left := end - time.time()) > 30:
@@ -268,7 +271,7 @@ def run(model, hours, budget, task_name, effort, papers=None):
         if short >= 5:
             why = f"gave up after repeated short turns (last exit: {code}); see agent.jsonl"
             break
-    if gpt and (leaked := codex.scrub([work, out], known)):
+    if gpt and (leaked := codex.scrub([work, out, home], known)):
         print("removed copies of the login from", leaked, flush=True)
     for keep in ("CLAIM.json", "side.json"):
         if (work / keep).is_file() and not (work / keep).is_symlink():

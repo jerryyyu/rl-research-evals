@@ -88,11 +88,14 @@ def usage(log, home):
         if path.is_symlink() or not path.is_file():
             continue
         top = threads.setdefault(path.stem[-36:], dict.fromkeys(COUNTS, 0))  # the name ends with the thread's id
-        for row in rows(path):
-            data = row.get("payload")
-            if isinstance(data, dict) and data.get("type") == "token_count":
-                total = (data.get("info") or {}).get("total_token_usage") or {}
-                top.update({k: max(top[k], total.get(k) or 0) for k in COUNTS})
+        try:
+            for row in rows(path):
+                data = row.get("payload")
+                if isinstance(data, dict) and data.get("type") == "token_count":
+                    total = (data.get("info") or {}).get("total_token_usage") or {}
+                    top.update({k: max(top[k], total.get(k) or 0) for k in COUNTS})
+        except (OSError, AttributeError, TypeError):  # moved while being read, or not written by Codex
+            continue
     live = {k: sum(t[k] for t in threads.values()) for k in COUNTS}
     return max(done, live, key=lambda u: (u["input_tokens"], u["output_tokens"]))
 
@@ -146,19 +149,27 @@ def secrets(text):
     return found
 
 
-def scrub(folders, known):
-    """Blank any copy of the login the agent left in its bot or its log. Returns the files changed."""
-    changed = []
+def scrub(folders, known, block=1 << 24):
+    """Blank any copy of the login the agent left in its files. Returns the files changed. Reads in blocks, because an
+    agent can leave gigabytes of training data."""
+    changed, lap = [], max(map(len, known), default=1) - 1
     for folder in folders:
         for path in Path(folder).rglob("*"):
             if path.is_symlink() or not path.is_file():
                 continue
-            data = clean = path.read_bytes()
-            for s in known:
-                clean = clean.replace(s, b"x" * len(s))
-            if clean != data:
-                path.write_bytes(clean)
-                changed.append(path.name)
+            with open(path, "r+b") as f:
+                start = 0
+                while data := f.read(block + lap):
+                    clean = data
+                    for s in known:
+                        clean = clean.replace(s, b"x" * len(s))
+                    if clean != data:
+                        f.seek(start)
+                        f.write(clean)
+                        if path.name not in changed:
+                            changed.append(path.name)
+                    start += block
+                    f.seek(start)
     return changed
 
 
