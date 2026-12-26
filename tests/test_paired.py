@@ -1,3 +1,9 @@
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -25,3 +31,15 @@ def test_bad_input_is_refused():
             summarize(bad)
     with pytest.raises(ValueError):
         summarize([0.0, 1.0], anchor=0)
+
+
+def test_runs_in_a_task_folder_without_the_other_evals(tmp_path):
+    source = Path(__file__).parents[1] / "rleval"
+    (tmp_path / "rleval").mkdir()
+    for name in ("__init__.py", "paired.py"):
+        shutil.copy2(source / name, tmp_path / "rleval" / name)
+    (tmp_path / "duel.jsonl").write_text('{"deal": 1, "levels": 1.0}\n{"deal": 2, "levels": 0.0}\n')
+    done = subprocess.run([sys.executable, "-m", "rleval.paired", "duel.jsonl"], cwd=tmp_path,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["mean"] == 0.5
