@@ -11,6 +11,7 @@ An agent (Claude Code, or Codex for `gpt-` models) gets a few hours, then the ma
 | `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers, GoodSettler | share of wins minus 0.25 |
 | `catan/improve` | make the planner with offers stronger | that planner, then one the agent never met | share of wins minus 0.25 |
 | `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
+| `catan-rl/improve` | make a self-play bot stronger, given its training code | GoodSettler, then the bot it started from | extra share of wins over the starting bot |
 
 | `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `loss/catan` | train a model that predicts who wins, from a fixed set of games | new games by the same bots | 0 at the starting model's log loss, 1 at our reference's |
@@ -107,7 +108,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `go/scratch`, `chess/scratch` | 30 | 100 |
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
 | `shengji/improve` | 300 | 1000 |
-| `catan/improve`, `catan/value` | 300 | 1000 |
+| `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |
 | `speed/shengji` (rounds) | 10 | 40 |
 | `loss/catan` (positions) | 1000 | 24000 |
 
@@ -138,6 +139,11 @@ of about ±0.012, and 300 about ±0.022. For catan/improve, `unseen_opponent` co
 starting bot against an opponent the agent never met: `difference` should also be above 0. For
 catan/value, read `server/value` in `changes.diff` to confirm the score was trained and not hand-tuned,
 and compare `offline` in `CLAIM.json` with the measured gain.
+
+For `catan-rl/improve`, read `unseen_opponent.difference` first: how much more of its games the agent's bot wins against
+GoodSettler than the bot it started from, on the same boards. `mean` is its score against the starting bot. A gain in `mean` alone
+is a trick against its parent. `test` puts it in one table with the `catan` bots if both were graded on the same seed: put that seed
+in `results/seed-catan-rl.txt`.
 
 For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo

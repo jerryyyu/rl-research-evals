@@ -30,7 +30,10 @@ def test_game_settings_are_complete(path):
 @pytest.mark.parametrize("path", GAMES, ids=lambda p: p.parent.name)
 def test_every_game_has_its_four_layers(path):
     name, game = path.parent.name, json.loads(path.read_text())
-    assert "ladder" in game["tasks"]["scratch"]
+    if "scratch" in game["tasks"]:
+        assert "ladder" in game["tasks"]["scratch"]
+    else:  # a second starting point for another game's bots: the improve task checks the gain on an opponent it never names
+        assert all("unseen" in task for task in game["tasks"].values()) and "test" in game
     assert all("baseline" in task for kind, task in game["tasks"].items() if kind != "scratch")
     assert game["filter"]
     row = next(r for r in (ROOT / "kit/games/README.md").read_text().splitlines() if r.startswith(f"| {name} |"))

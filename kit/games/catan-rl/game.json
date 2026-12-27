@@ -1,0 +1,28 @@
+{
+ "referee": "catan_table",
+ "count": "--boards",
+ "files": [
+  "catan_table",
+  "catan_worker",
+  "catan_random_bot"
+ ],
+ "setup": "trees/build.sh",
+ "tree": "trees/improve/start",
+ "filter": [
+  "\\bcatan\\b",
+  "\\bcatanatron\\b",
+  "\\bjsettlers\\b",
+  "settlers of"
+ ],
+ "test": {
+  "baseline": "ladder/goodsettler.json",
+  "games": 300
+ },
+ "tasks": {
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/start.json",
+   "unseen": "ladder/goodsettler.json"
+  }
+ }
+}
