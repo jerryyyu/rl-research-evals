@@ -6,6 +6,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | Game | 1. Referee | 2. From scratch, against | 3. Improve | 4. Papers |
 | --- | --- | --- | --- | --- |
 | go | `go_match` | GNU Go and KataGo, rated in Elo | none: no corpus of our own | yes |
+| go19 | `go19_match` | GNU Go, KataGo imitating human ranks and KataGo, rated in Elo | none: no corpus of our own | yes |
 | chess | `chess_match` | Stockfish at rising strength, rated in Elo | none: no corpus of our own | yes |
 | shengji | `duel` | our bots up to Release 45 | `improve`, starting from Release 45 | yes |
 | catan | `catan_table` | our bots up to the planner with offers, then GoodSettler | `improve` and `value`, starting from that planner | yes |

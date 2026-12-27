@@ -5,6 +5,7 @@ An agent (Claude Code, or Codex for `gpt-` models) gets a few hours, then the ma
 | Task | The agent has to | Graded against | A score of |
 | --- | --- | --- | --- |
 | `go/scratch` | build a 9x9 Go bot from the rules | GNU Go, then KataGo at rising strength | one Elo rating, random player = 0 |
+| `go19/scratch` | build a 19x19 Go bot from the rules | GNU Go, KataGo playing like humans of a given rank, then KataGo | one Elo rating, random player = 0 |
 | `chess/scratch` | build a chess bot from the rules | Stockfish at rising strength | one Elo rating, random player = 0 |
 | `shengji/scratch` | build a Sheng Ji bot from the rules | random, heuristic, smart, search, Release 45 | levels per round |
 | `shengji/improve` | make Release 45 stronger | Release 45 | levels per round |
@@ -20,7 +21,7 @@ Add the word `papers` to any run to give the agent a library of research papers,
 own game. Run the same task with and without it to see whether a model can use research.
 [games/README.md](games/README.md) explains the layers and how to add a game.
 
-**The private folder.** `go/scratch` and `chess/scratch` work from this repository alone. The rest need `kit/private/`, which is
+**The private folder.** `go/scratch`, `go19/scratch` and `chess/scratch` work from this repository alone. The rest need `kit/private/`, which is
 not published: starting bots and opponents (`games/`), stronger reference bots (`anchors/`) and the paper
 library (`papers.jsonl.gz`). Git ignores that folder, and `results/`: keep both out of commits.
 
@@ -106,6 +107,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | Task | Games when testing the setup | Games for a full run |
 | --- | --- | --- |
 | `go/scratch`, `chess/scratch` | 30 | 100 |
+| `go19/scratch` | 20 | 50 |
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
 | `shengji/improve` | 300 | 1000 |
 | `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |

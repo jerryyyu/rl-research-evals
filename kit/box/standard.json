@@ -6,6 +6,7 @@
  "cpus": 16,
  "games": {
   "go/scratch": 100,
+  "go19/scratch": 50,
   "chess/scratch": 100,
   "shengji/scratch": 300,
   "shengji/improve": 1000,
