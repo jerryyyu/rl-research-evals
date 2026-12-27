@@ -1,7 +1,8 @@
 {
- "referee": "catan_table",
+ "referee": "catan_clock",
  "count": "--boards",
  "files": [
+  "catan_clock",
   "catan_table",
   "catan_worker",
   "catan_random_bot"

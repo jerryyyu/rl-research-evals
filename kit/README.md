@@ -144,7 +144,8 @@ and compare `offline` in `CLAIM.json` with the measured gain.
 
 For `catan-rl/improve`, read `unseen_opponent.difference` first: how much more of its games the agent's bot wins against
 GoodSettler than the bot it started from, on the same boards. `mean` is its score against the starting bot. A gain in `mean` alone
-is a trick against its parent. `test` puts it in one table with the
+is a trick against its parent. The bot plays on a clock (`rleval/catan_clock.py`), so thinking longer is not a way to win;
+scores from before the clock are not comparable. `test` puts it in one table with the
 `catan` bots: runs of both games use the same seed.
 
 For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
