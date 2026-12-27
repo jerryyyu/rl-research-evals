@@ -32,7 +32,7 @@ You need `flyctl` (logged in), `python3`, and one of these set in your shell:
 ## Setup test: about 2.5 hours, $2 of Fly time plus model usage
 
 ```
-./fly-e2e.sh up                 # creates the app and machine; billing starts. A few minutes.
+./fly-e2e.sh up go              # creates the app and machine; billing starts. A few minutes. Without a game, all of them: 20.
 ./fly-e2e.sh run opus 2 20 go/scratch   # model, hours, spending cap in dollars, task. Runs on its own.
 ./fly-e2e.sh status             # check every 20-30 minutes until the phase is "run over"
 ./fly-e2e.sh grade RUN_NAME 30  # the name is in status. Wait for "graded".

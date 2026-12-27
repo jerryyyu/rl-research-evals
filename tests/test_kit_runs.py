@@ -115,6 +115,27 @@ def test_the_saved_bot_leaves_out_bulk_training_data(box, tmp_path):
     assert "left out" not in box.save_bot(work, tmp_path / "all.tar.gz")
 
 
+def test_setup_prepares_only_the_games_named(box, tmp_path, monkeypatch):
+    games, done = tmp_path / "games", []
+    for name in ("go", "chess"):
+        (games / name).mkdir(parents=True)
+    (tmp_path / "rleval").mkdir()
+    (tmp_path / "rleval/clock.py").write_text("")
+    monkeypatch.setattr(box, "KIT", tmp_path)
+    monkeypatch.setattr(box, "GAMES", games)
+    monkeypatch.setattr(box, "CLOCK", tmp_path / "clock/clock.py")
+    monkeypatch.setattr(box, "sh", lambda *a, **k: None)
+    monkeypatch.setattr(box, "state", lambda **k: None)
+    monkeypatch.setattr(box, "offered", lambda: [f"{p.name}/scratch" for p in games.iterdir()])
+    monkeypatch.setattr(box, "mark", lambda name: None)
+    monkeypatch.setattr(box, "setup_game", done.append)
+    with pytest.raises(SystemExit, match="chess, go"):
+        box.setup("poker")
+    assert not done
+    box.setup("go")
+    assert done == ["go"] and not (games / "chess").exists()
+
+
 def scored(mean, mine, theirs):
     return {"mean": mean, "ci95": [mean - .01, mean + .01], "faults": {}, "candidate_ms_per_move": mine, "baseline_ms_per_move": theirs}
 

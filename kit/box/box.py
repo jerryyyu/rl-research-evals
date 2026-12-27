@@ -63,7 +63,8 @@ def unpack(tar, dest):
         t.extractall(dest, filter="data")
 
 
-def setup():
+def setup(*only):
+    """Prepare the machine, for the named games or for all of them."""
     if not os.environ.get("BOX_TEST"):
         sh("apt-get update -qq && apt-get install -y -qq iproute2 procps nodejs npm ripgrep >/dev/null")
         sh([sys.executable, "-m", "pip", "install", "-q", "numpy", "cython", "setuptools"])
@@ -81,7 +82,13 @@ def setup():
             with tarfile.open(tar) as t:
                 t.extractall(tar.parent, filter="data")  # may hold hidden answers, which setup_game locks before any bot runs
             tar.unlink()
-    for name in sorted({n.split("/")[0] for n in offered()}):
+    games = {n.split("/")[0] for n in offered()}
+    if missing := set(only) - games:
+        raise SystemExit(f"No such game here: {', '.join(sorted(missing))}. There are {', '.join(sorted(games))}.")
+    for name in sorted(games):
+        if only and name not in only:
+            shutil.rmtree(GAMES / name)
+            continue
         try:
             mark(name)
             setup_game(name)
@@ -607,7 +614,7 @@ def main():
     if cmd == "status":
         return status()
     if cmd == "setup":
-        return setup()
+        return setup(*args)
     if cmd == "codex-setup":
         return codex.install(sh)
     if cmd.startswith("_"):

@@ -26,7 +26,7 @@ seed() {
 }
 
 case "${1:-help}" in
-up)
+up)       # up [GAME...]   the machine, ready for these games only; without a name, for all of them, which takes longer
   if [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}${CODEX_ONLY:-}" ]; then
     echo "Set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN from 'claude setup-token'."
     echo "For a machine that only runs gpt- models, set CODEX_ONLY=1 and run login afterwards."; exit 1; fi
@@ -44,7 +44,7 @@ up)
   put "$auth" /root/auth.env 0600
   kit=$(mktemp); COPYFILE_DISABLE=1 tar czf "$kit" --exclude anchors --exclude engines --exclude __pycache__ box games $([ -d private ] && echo private) -C .. rleval; put "$kit" /root/kit.tar.gz; rm -f "$kit"
   on sh -c "'mkdir -p /opt/kit && tar xzf /root/kit.tar.gz -C /opt/kit'"
-  box setup
+  box setup "${@:2}"
   echo "Ready. The machine is billing now and stops itself in $MAX_HOURS hours." ;;
 login)    # login [key]   installs Codex and logs it in, for gpt- models: your ChatGPT plan, or OPENAI_API_KEY with key
   case "${2:-}" in
