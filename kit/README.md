@@ -41,8 +41,8 @@ You need `flyctl` (logged in), `python3`, and one of these set in your shell:
 ```
 
 Then look at `results/APP/out/RUN_NAME/` (`APP` is your Fly app's name): `score.json`, `run.json` (time, cost, why it ended),
-`changes.diff` (what the agent changed), `agent.jsonl` (everything it did), `duel.log` and `bot.tar.gz` (the whole finished
-bot, with any trained networks).
+`changes.diff` (what the agent changed), `agent.jsonl` (everything it did), `duel.log` and `bot.tar.gz` (the finished
+bot, with any trained networks; past 1 GB it leaves out the largest files, and `run.json` says so).
 
 ## GPT models, with Codex
 

@@ -103,6 +103,18 @@ def test_a_bot_that_cannot_be_saved_does_not_stop_the_run(box, tmp_path):
     assert not (tmp_path / "bot.tar.gz").exists()
 
 
+def test_the_saved_bot_leaves_out_bulk_training_data(box, tmp_path):
+    work = tmp_path / "run"
+    for name, size in {"server/net.bin": 600, "side.json": 10, "train.py": 20, "data/games.bin": 5000, "papers/x": 1, "server/__pycache__/a.pyc": 1}.items():
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_bytes(b"x" * size)
+    note = box.save_bot(work, tmp_path / "bot.tar.gz", limit=1000)
+    with tarfile.open(tmp_path / "bot.tar.gz") as t:
+        assert set(t.getnames()) == {"run", "run/server/net.bin", "run/side.json", "run/train.py"}
+    assert "left out 1 large files" in note
+    assert "left out" not in box.save_bot(work, tmp_path / "all.tar.gz")
+
+
 def scored(mean, mine, theirs):
     return {"mean": mean, "ci95": [mean - .01, mean + .01], "faults": {}, "candidate_ms_per_move": mine, "baseline_ms_per_move": theirs}
 

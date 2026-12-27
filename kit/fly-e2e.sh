@@ -81,6 +81,7 @@ pull)
   on sh -c "'tar czf /root/out.tar.gz -C /srv out'"
   d="results/$APP"; mkdir -p "$d"; t="$d/out-$(date +%Y%m%d-%H%M%S).tar.gz"   # a folder per app, so machines don't mix
   "$FLY" ssh sftp get -a "$APP" --machine "$(machine)" -q /root/out.tar.gz "$t"
+  on rm -f /root/out.tar.gz   # or it takes the disk space that grading needs
   tar xzf "$t" -C "$d" && echo "Saved to $d/out"
   for f in "$d"/out/*/score.json; do [ -f "$f" ] && { echo "== $f"; cat "$f"; echo; }; done; true ;;
 down)     # deletes the app, its machine and everything on it

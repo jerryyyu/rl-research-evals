@@ -354,13 +354,25 @@ def run(model, hours, budget, task_name, effort, papers=None):
     state(phase="run over", ended=why)
 
 
-def save_bot(work, tar):
-    """Keep the whole finished bot. changes.diff leaves out trained networks and compiled code, and the machine is deleted."""
-    library = f"{work.name}/papers"
+def save_bot(work, tar, limit=10**9):
+    """Keep the finished bot. changes.diff leaves out trained networks and compiled code, and the machine is deleted.
+
+    Files go in until their sizes reach the limit: server/ first, then the smallest. An agent can leave 10 GB of
+    training data, and saving that filled the disk."""
     try:
+        files = [(p.relative_to(work), p.lstat().st_size) for p in work.rglob("*") if p.is_symlink() or p.is_file()]
+        files = [(p, size) for p, size in files if p.parts[0] != "papers" and "__pycache__" not in p.parts]
+        total, left = 0, []
         with tarfile.open(tar, "w:gz", compresslevel=1) as t:
-            t.add(work, arcname=work.name, filter=lambda f: None if f.name == library or f.name.endswith("__pycache__") else f)
-        return f"{tar.name}, {tar.stat().st_size / 1e6:.0f} MB"
+            t.add(work, arcname=work.name, recursive=False)
+            for p, size in sorted(files, key=lambda f: (f[0].parts[0] != "server", f[1], f[0])):
+                if total + size > limit:
+                    left.append(size)
+                else:
+                    t.add(work / p, arcname=f"{work.name}/{p}")
+                    total += size
+        note = f"; left out {len(left)} large files, {sum(left) / 1e9:.1f} GB" if left else ""
+        return f"{tar.name}, {tar.stat().st_size / 1e6:.0f} MB{note}"
     except (OSError, tarfile.TarError) as exc:  # a full disk must not stop the run from being graded
         tar.unlink(missing_ok=True)
         return f"not saved: {exc}"
