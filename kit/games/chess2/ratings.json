@@ -1,0 +1,9 @@
+{
+ "1-stockfish-40pct-random": 871,
+ "2-stockfish-300": 1607,
+ "3-stockfish-1000": 2006,
+ "4-stockfish-3000": 2404,
+ "5-stockfish-10000": 2744,
+ "6-stockfish-30000": 2999,
+ "7-stockfish-100000": 3181
+}

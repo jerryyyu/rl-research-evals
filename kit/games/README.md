@@ -8,6 +8,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | go | `go_match` | GNU Go and KataGo, rated in Elo | none: no corpus of our own | yes |
 | go19 | `go19_match` | GNU Go, KataGo imitating human ranks and KataGo, rated in Elo | none: no corpus of our own | yes |
 | chess | `chess_match` | Stockfish at rising strength, rated in Elo | none: no corpus of our own | yes |
+| chess2 | `chess2_match` | Stockfish at rising strength, rated in Elo | none: no corpus of our own | yes |
 | shengji | `duel` | our bots up to Release 45 | `improve`, starting from Release 45 | yes |
 | catan | `catan_table` | our bots up to the planner with offers, then GoodSettler | `improve` and `value`, starting from that planner | yes |
 | catan-rl | `catan_clock` | none: GoodSettler alone, never named to the agent | `improve`, starting from a self-play bot, its weights and its training code | yes |

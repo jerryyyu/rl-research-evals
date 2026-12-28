@@ -7,6 +7,7 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `go/scratch` | build a 9x9 Go bot from the rules | GNU Go, then KataGo at rising strength | one Elo rating, random player = 0 |
 | `go19/scratch` | build a 19x19 Go bot from the rules | GNU Go, KataGo playing like humans of a given rank, then KataGo | one Elo rating, random player = 0 |
 | `chess/scratch` | build a chess bot from the rules | Stockfish at rising strength | one Elo rating, random player = 0 |
+| `chess2/scratch` | the same with full rules, castling included, on a 3+2 clock as on Lichess | Stockfish at rising strength | one Elo rating, random player = 0 |
 | `shengji/scratch` | build a Sheng Ji bot from the rules | random, heuristic, smart, search, Release 45 | levels per round |
 | `shengji/improve` | make Release 45 stronger | Release 45 | levels per round |
 | `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers, GoodSettler | share of wins minus 0.25 |
@@ -22,7 +23,7 @@ Add the word `papers` to any run to give the agent a library of research papers,
 own game. Run the same task with and without it to see whether a model can use research.
 [games/README.md](games/README.md) explains the layers and how to add a game.
 
-**The private folder.** `go/scratch`, `go19/scratch` and `chess/scratch` work from this repository alone. The rest need `kit/private/`, which is
+**The private folder.** `go/scratch`, `go19/scratch`, `chess/scratch` and `chess2/scratch` work from this repository alone. The rest need `kit/private/`, which is
 not published: starting bots and opponents (`games/`), stronger reference bots (`anchors/`) and the paper
 library (`papers.jsonl.gz`). Git ignores that folder, and `results/`: keep both out of commits.
 
@@ -147,6 +148,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | --- | --- | --- |
 | `go/scratch`, `chess/scratch` | 30 | 100 |
 | `go19/scratch` | 20 | 50 |
+| `chess2/scratch` | 10 | 50 |
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
 | `shengji/improve` | 300 | 1000 |
 | `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |
@@ -196,7 +198,9 @@ improves its own work: say so when you report its score. The task is new and no 
 For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo
 the agent expected. `games/GAME/ratings.json` holds the opponents' own ratings, measured
-with these rules. They are not comparable with ratings from Go servers or chess sites, or between games.
+with these rules. Bots from `chess/scratch` cannot castle; those from `chess2/scratch` play full
+chess, and lose the whole game for an illegal move, a crash or running out of time. These scales are not comparable with ratings from
+Go servers or chess sites, with each other, or between games.
 
 For every from-scratch task, `score.json` lists every opponent played, with `highest_beaten` (the last one the bot
 clearly beat) and `stopped_after`. For Sheng Ji and Catan, the claim is checked against the random bot only. Your bots are on
