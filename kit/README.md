@@ -102,8 +102,11 @@ the same as for Claude. What differs:
 - **The tools** are Antigravity's file tools and shell. A hook refuses the rest, such as web search and subagents. Antigravity
   carries on if a hook crashes, so `run.json` lists any `forbidden_tools_used`; don't compare a run that has some. It also records
   `models_seen` and flags `model_changed` if any reported model differs from the requested one.
-- **Network:** `generativelanguage.googleapis.com` with an API key, or `oauth2.googleapis.com` and `cloudcode-pa.googleapis.com`
-  on a Google plan.
+- **Network:** `generativelanguage.googleapis.com` with an API key, or `oauth2.googleapis.com`, `www.googleapis.com`,
+  `cloudcode-pa.googleapis.com` and `daily-cloudcode-pa.googleapis.com` on a Google plan.
+  Any Google host also serves public Cloud Storage files to a request that asks for them, so here the gate opens the connection
+  and checks each request. It must name its own host, and `www` answers only the account lookup that Antigravity makes. `gate.log`
+  lists what was refused, never headers or bodies.
 - Efforts are `low`, `medium` and `high`, and `xhigh` for Neon and Hydrogen.
 - **The version is pinned** with Google's checksum in `box/agy_agent.py`.
 

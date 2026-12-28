@@ -76,7 +76,7 @@ login)    # login [key|gemini|gemini plan]   Codex with ChatGPT plan (or key for
           agy="env HOME=/root/agy AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 AGY_CLI_DISABLE_AUTO_UPDATE=true agy"
           on "$agy login --no-browser"
           on "$agy login --status"
-          on test -s /root/agy/.gemini/antigravity-cli/antigravity-oauth-token
+          on test -s /root/agy/.gemini/antigravity-cli/antigravity-oauth-token-unified
           on rm -f /root/gemini.key
           echo "Antigravity is logged in."; exit ;;
         *) echo "login, login key, login gemini or login gemini plan"; exit 1 ;;

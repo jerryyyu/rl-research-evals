@@ -4,7 +4,7 @@ It uses either a Google account login in /root/agy (with file-based token storag
 both readable by root alone. The login is lent to the agent during its run and taken back before anything is graded, and
 copies left behind are blanked out. Like Claude's key, the agent itself could read it during the run.
 """
-import hashlib, json, os, re, shlex, shutil, subprocess, sys, time, urllib.error, urllib.request
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 
 from agy_hook import ALLOWED
@@ -16,13 +16,19 @@ URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4
 SHA512 = "ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272"
 BINARY = Path("/usr/local/bin/agy")
 KEY = Path("/root/gemini.key")
-LOGIN = Path("/root/agy/.gemini/antigravity-cli/antigravity-oauth-token")
+LOGIN = Path("/root/agy/.gemini/antigravity-cli/antigravity-oauth-token-unified")
+LOGIN_EXTRA = ("antigravity-oauth-token-unified-session", "cache/onboarding.json")
 HOOK = Path("/opt/rl-clock/agy_hook.py")
 API = "generativelanguage.googleapis.com"
+# "=" makes gate.py check every request: these hosts would also serve public files to a request that names Cloud Storage.
 HOSTS = {
-    "apikey": f"{API}:443",
-    "google": "oauth2.googleapis.com:443,cloudcode-pa.googleapis.com:443",
+    "apikey": f"{API}:443=*",
+    "google": "oauth2.googleapis.com:443=*,www.googleapis.com:443=/oauth2/v2/userinfo,"
+              "cloudcode-pa.googleapis.com:443=*,daily-cloudcode-pa.googleapis.com:443=*",
 }
+CERT = Path("/root/gate/gate.pem")  # the gate's certificate and key, for root alone
+ROOTS = Path("/etc/ssl/certs/ca-certificates.crt")
+TRUST = Path("/opt/rl-gate/trust.pem")  # what agy trusts: the usual certificates and the gate's
 # Google OAuth access (ya29.*) and refresh (1//*) tokens, to blank mid-turn renewals that take_back never saw.
 # Refresh tokens start with 1//0 and are about 100 characters long. Asking for 40 leaves floor divisions and comments in a bot's code alone.
 TOKEN_RE = re.compile(rb"ya29\.[A-Za-z0-9._-]{20,}|1//0[A-Za-z0-9_-]{40,}")
@@ -88,7 +94,13 @@ def key(path=None):
 
 
 def known():
-    return [key().encode()] if kind() == "apikey" else secrets(LOGIN.read_text())
+    if kind() == "apikey":
+        return [key().encode()]
+    text = LOGIN.read_text()
+    found = secrets(text)
+    if isinstance(email := json.loads(text).get("id_token_email"), str) and email:
+        found.append(email.encode())
+    return found
 
 
 def kind():
@@ -99,8 +111,34 @@ def hosts():
     return HOSTS[kind()]
 
 
+def certify():
+    """Make the certificate with which the gate answers for Google's hosts. Its signing key is thrown away."""
+    if CERT.is_file() and TRUST.is_file():
+        return
+    CERT.parent.mkdir(parents=True, exist_ok=True)
+    CERT.parent.chmod(0o700)
+    TRUST.parent.mkdir(parents=True, exist_ok=True)
+    names = sorted({e.split(":")[0] for v in HOSTS.values() for e in v.split(",")})
+    with tempfile.TemporaryDirectory(dir=CERT.parent) as tmp:
+        def openssl(*args):
+            subprocess.run(["openssl", *args], cwd=tmp, check=True, capture_output=True)
+        new = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes")
+        openssl("req", "-x509", *new, "-keyout", "ca.key", "-out", "ca.pem", "-days", "30", "-subj", "/CN=The box's gate",
+                "-addext", "keyUsage=critical,keyCertSign")
+        openssl("req", *new, "-keyout", "gate.key", "-out", "gate.csr", "-subj", "/CN=gate")
+        (Path(tmp) / "ext").write_text("basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n"
+                                       "subjectAltName=" + ",".join(f"DNS:{n}" for n in names))
+        openssl("x509", "-req", "-in", "gate.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "30",
+                "-extfile", "ext", "-out", "gate.crt")
+        read = lambda n: (Path(tmp) / n).read_text()
+        CERT.touch(mode=0o600)
+        CERT.write_text(read("gate.crt") + read("gate.key"))
+        TRUST.write_text(ROOTS.read_text() + "\n" + read("ca.pem"))
+        TRUST.chmod(0o644)
+
+
 def env():
-    base = {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+    base = {"AGY_CLI_DISABLE_AUTO_UPDATE": "true", "SSL_CERT_FILE": str(TRUST)}
     if kind() == "apikey":
         return {**base, "GEMINI_API_KEY": key()}
     return {**base, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"}
@@ -109,7 +147,7 @@ def env():
 def lend(home, owned):
     """Write the settings, hooks and (for plan login) token afresh before every turn. The agent's HOME is home/home."""
     folder = Path(home) / "home/.gemini"
-    for path in (folder, folder / "config", folder / "antigravity-cli"):
+    for path in (folder, folder / "config", folder / "antigravity-cli", folder / "antigravity-cli/cache"):
         if path.is_symlink():  # never follow a link the agent made
             path.unlink()
         path.mkdir(exist_ok=True)
@@ -119,11 +157,19 @@ def lend(home, owned):
                           (folder / "config/hooks.json", {"box": {"PreInvocation": run, "PreToolUse": [{"matcher": "*", "hooks": run}]}})):
         path.unlink(missing_ok=True)
         path.write_text(json.dumps(content))
-    token = folder / "antigravity-cli/antigravity-oauth-token"
+    cli_dir = folder / "antigravity-cli"
+    token = cli_dir / LOGIN.name
     token.unlink(missing_ok=True)
     if kind() == "google":
         shutil.copyfile(LOGIN, token)
         os.chmod(token, 0o600)
+        for rel in LOGIN_EXTRA:
+            src = LOGIN.parent / rel
+            dst = cli_dir / rel
+            dst.unlink(missing_ok=True)
+            if src.is_file():
+                shutil.copyfile(src, dst)
+                os.chmod(dst, 0o600)
     owned(folder)
 
 
@@ -139,12 +185,12 @@ def take_back(home):
     if cli_dir.is_symlink():
         cli_dir.unlink()
         return
-    path = cli_dir / "antigravity-oauth-token"
+    path = cli_dir / LOGIN.name
     if path.is_file() and not path.is_symlink():
         try:
             text = path.read_text()
             if isinstance(json.loads(text), dict) and secrets(text):
-                new = LOGIN.with_name("antigravity-oauth-token.new")
+                new = LOGIN.with_name(f"{LOGIN.name}.new")
                 new.touch(mode=0o600)
                 os.chmod(new, 0o600)
                 new.write_text(text)
@@ -152,6 +198,10 @@ def take_back(home):
         except ValueError:
             pass
     path.unlink(missing_ok=True)
+    for rel in LOGIN_EXTRA:
+        extra = cli_dir / rel
+        if not extra.parent.is_symlink():
+            extra.unlink(missing_ok=True)
 
 
 def scrub(folders, known, block=1 << 24):

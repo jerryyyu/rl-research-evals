@@ -16,6 +16,12 @@ sys.path.insert(0, str(KIT / "box"))
 import agy_agent as agy  # noqa: E402
 import agy_hook  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def certs(tmp_path, monkeypatch):
+    monkeypatch.setattr(agy, "CERT", tmp_path / "root-gate/gate.pem")
+    monkeypatch.setattr(agy, "TRUST", tmp_path / "opt-gate/trust.pem")
+
+
 SECRET = "fake-gemini-key-" + "a1b2c3" * 4
 OAUTH_TOKEN = "ya29.fake-oauth-token-" + "d4e5f6" * 6
 REFRESH_TOKEN = "1//0fake-refresh-token-" + "7890ab" * 6
@@ -33,9 +39,12 @@ def key(tmp_path, monkeypatch):
 
 @pytest.fixture
 def plan_login(tmp_path, monkeypatch):
-    path = tmp_path / "root-agy/.gemini/antigravity-cli/antigravity-oauth-token"
+    path = tmp_path / "root-agy/.gemini/antigravity-cli/antigravity-oauth-token-unified"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"token": {"access_token": OAUTH_TOKEN, "refresh_token": REFRESH_TOKEN}}))
+    path.write_text(json.dumps({"token": {"access_token": OAUTH_TOKEN, "refresh_token": REFRESH_TOKEN}, "id_token_email": "user@example.com"}))
+    (path.parent / "antigravity-oauth-token-unified-session").write_text("")
+    (path.parent / "cache").mkdir()
+    (path.parent / "cache/onboarding.json").write_text('{"onboardingComplete": true}')
     monkeypatch.setattr(agy, "KEY", tmp_path / "missing-gemini.key")
     monkeypatch.setattr(agy, "LOGIN", path)
     return path
@@ -144,7 +153,7 @@ def test_a_gemini_run_hides_its_key_and_records_what_it_used(box, monkeypatch, k
     monkeypatch.setattr(box, "boxed", agent)
     box.run("gemini-4-hydrogen", "2", "25", "go/scratch", "medium")
     cmd, env, gate = seen[0]
-    assert cmd[0] == "agy" and "capped at $25" in cmd[-1] and gate == "generativelanguage.googleapis.com:443"
+    assert cmd[0] == "agy" and "capped at $25" in cmd[-1] and gate == "generativelanguage.googleapis.com:443=*"
     assert not [k for k in env if "ANTHROPIC" in k or "CLAUDE" in k or "CODEX" in k] and SECRET not in json.dumps(cmd)
     out = next(p for p in box.OUT.iterdir() if p.is_dir())
     info = json.loads((out / "run.json").read_text())
@@ -228,11 +237,13 @@ def test_a_google_plan_run_lends_renews_and_scrubs_mid_turn_tokens(box, monkeypa
     def agent(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
         seen.append((cmd, env, gate))
         assert json.loads((home / "home/.gemini/antigravity-cli/settings.json").read_text()) == {}
-        tok_path = home / "home/.gemini/antigravity-cli/antigravity-oauth-token"
+        tok_path = home / "home/.gemini/antigravity-cli/antigravity-oauth-token-unified"
         assert json.loads(tok_path.read_text())["token"]["access_token"] == OAUTH_TOKEN
+        assert (home / "home/.gemini/antigravity-cli/antigravity-oauth-token-unified-session").is_file()
+        assert (home / "home/.gemini/antigravity-cli/cache/onboarding.json").is_file()
         # Two mid-turn renewals: mid is overwritten before take_back ever runs
         tok_path.write_text(json.dumps({"token": {"access_token": mid, "refresh_token": REFRESH_TOKEN}}))
-        (cwd / "server/notes.txt").write_text(f"old {OAUTH_TOKEN} mid {mid} final {final} ref {REFRESH_TOKEN}\nx = 1//2 + 1//n\n")
+        (cwd / "server/notes.txt").write_text(f"old {OAUTH_TOKEN} mid {mid} final {final} ref {REFRESH_TOKEN} user@example.com\nx = 1//2 + 1//n\n")
         tok_path.write_text(json.dumps({"token": {"access_token": final, "refresh_token": REFRESH_TOKEN}}))
         (home / "tmp/copy").write_text(f"{OAUTH_TOKEN} {mid}")
         write(log.name, {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-carbon-medium"}},
@@ -243,7 +254,7 @@ def test_a_google_plan_run_lends_renews_and_scrubs_mid_turn_tokens(box, monkeypa
     monkeypatch.setattr(box, "boxed", agent)
     box.run("gemini-4-carbon", "2", "25", "go/scratch", "medium")
     cmd, env, gate = seen[0]
-    assert cmd[0] == "agy" and gate == agy.HOSTS["google"] and "www.googleapis.com" not in gate
+    assert cmd[0] == "agy" and gate == agy.HOSTS["google"] and "www.googleapis.com:443=/oauth2/v2/userinfo" in gate
     assert env.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE") == "1" and "GEMINI_API_KEY" not in env
     assert OAUTH_TOKEN not in json.dumps([cmd, env]) and REFRESH_TOKEN not in json.dumps([cmd, env])
     out = next(p for p in box.OUT.iterdir() if p.is_dir())
@@ -254,7 +265,7 @@ def test_a_google_plan_run_lends_renews_and_scrubs_mid_turn_tokens(box, monkeypa
     for path in box.SRV.rglob("*"):
         if path.is_file():
             data = path.read_bytes()
-            for tok in (OAUTH_TOKEN, mid, final, REFRESH_TOKEN):
+            for tok in (OAUTH_TOKEN, mid, final, REFRESH_TOKEN, "user@example.com"):
                 assert tok.encode() not in data, (path, tok)
     assert "x = 1//2 + 1//n" in (box.SRV / "work" / info["name"] / "server/notes.txt").read_text()
 
@@ -309,7 +320,7 @@ def test_plan_login_never_follows_a_link_and_scrubs_moved_copy(tmp_path, hook, p
     assert not (home / "home/.gemini").exists() and not (home / "home/.gemini").is_symlink()
     # Scrub still blanks the moved regular copy without touching root login
     assert agy.scrub([home], agy.known())
-    assert OAUTH_TOKEN.encode() not in (moved / "antigravity-cli/antigravity-oauth-token").read_bytes()
+    assert OAUTH_TOKEN.encode() not in (moved / "antigravity-cli/antigravity-oauth-token-unified").read_bytes()
     assert OAUTH_TOKEN in plan_login.read_text()
 
 
@@ -318,6 +329,28 @@ def test_check_accepts_plan_login_and_refuses_when_missing(plan_login):
     plan_login.unlink()
     with pytest.raises(SystemExit, match="login gemini"):
         agy.check("gemini-4-carbon", "medium")
+
+
+def test_setup_keeps_other_games_until_requested_game_is_ready(box, monkeypatch, tmp_path):
+    kit = tmp_path / "kit"
+    (kit / "rleval").mkdir(parents=True)
+    (kit / "rleval/clock.py").write_text("")
+    games = tmp_path / "games"
+    for name in ("go", "go19"):
+        (games / name / "start").mkdir(parents=True)
+        (games / name / "game.json").write_text(json.dumps({"files": [], "tasks": {"scratch": {"start": "start"}}}))
+        (games / name / "start/TASK.md").write_text("You have 6 hours")
+    seen_during_setup = []
+    monkeypatch.setenv("BOX_TEST", "1")
+    monkeypatch.setattr(box, "KIT", kit)
+    monkeypatch.setattr(box, "GAMES", games)
+    monkeypatch.setattr(box, "CLOCK", tmp_path / "clock/clock.py")
+    monkeypatch.setattr(box, "sh", lambda *a, **kw: None)
+    monkeypatch.setattr(box, "mark", lambda name: None)
+    monkeypatch.setattr(box, "setup_game", lambda name: seen_during_setup.append((name, (games / "go").is_dir())))
+    box.setup("go19")
+    assert seen_during_setup == [("go19", True)]
+    assert (games / "go19").is_dir() and not (games / "go").exists()
 
 
 def test_login_gemini_keeps_api_key_default_and_adds_plan(laptop):

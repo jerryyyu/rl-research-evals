@@ -126,7 +126,6 @@ def setup(*only):
         raise SystemExit(f"No such game here: {', '.join(sorted(missing))}. There are {', '.join(sorted(games))}.")
     for name in sorted(games):
         if only and name not in only:
-            shutil.rmtree(GAMES / name)
             continue
         try:
             mark(name)
@@ -134,6 +133,9 @@ def setup(*only):
         except (subprocess.CalledProcessError, RuntimeError) as exc:
             print(f"{name.upper()} IS OFF, other games still work: {exc}", flush=True)
             shutil.rmtree(GAMES / name)
+    for name in sorted(games):
+        if only and name not in only:
+            shutil.rmtree(GAMES / name, ignore_errors=True)
     if not offered():
         raise SystemExit("No task is ready.")
     sh(["claude", "--version"])
@@ -233,7 +235,7 @@ def referee_command(folder, game, baseline, candidate, seed, count, workers, out
 def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
     """Run as an unprivileged user in fresh process and network namespaces. Everything the command
     started dies with it. With gate, the model API is reachable; without it, nothing is. A gate given as text names
-    the hosts to allow. watch is called every few seconds, and ends the command by returning a reason.
+    the hosts to allow, as in gate.py. watch is called every few seconds, and ends the command by returning a reason.
 
     With home (an agent's run), cwd appears as /mnt/bot and home holds its HOME and /tmp. The kit,
     the opponents and every other run are hidden."""
@@ -249,7 +251,7 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
     try:
         if gate:
             outer = subprocess.Popen([sys.executable, KIT / "box/gate.py", "outer", sock],
-                                     env={**os.environ, "GATE_ALLOW": gate} if isinstance(gate, str) else None,
+                                     env={**os.environ, "GATE_ALLOW": gate, "GATE_CERT": str(agy.CERT)} if isinstance(gate, str) else None,
                                      stdout=open(OUT / "gate.log", "a"), stderr=subprocess.STDOUT)
             time.sleep(1)
         proc = subprocess.Popen(full, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
@@ -358,6 +360,8 @@ def run(model, hours, budget, task_name, effort, papers=None):
                 why = f"{cli.NAME} did not start; see agent.jsonl"
                 break
             cli.lend(home, owned)
+            if cli is agy:
+                agy.certify()
             try:
                 with open(log, "a") as f:
                     code = boxed(cli.command(model, effort, prompt, clock, thread), work, env, f, left, gate=cli.hosts(),
