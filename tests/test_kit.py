@@ -48,7 +48,8 @@ def test_measured_tasks_are_complete(path):
     assert game["referee"] in game["files"] and all((ROOT / f"rleval/{f}.py").is_file() for f in game["files"])
     assert game["filter"] and all(re.compile(p) for p in game["filter"])
     for kind, task in game["tasks"].items():
-        assert {"start", "baseline", "claim"} <= set(task) and ("reference" in task) != ("answers" in task)
+        assert {"start", "baseline", "claim"} <= set(task) and not {"reference", "answers"} <= set(task)
+        assert "answers" in task or game["count"] in ("--rounds", "--games")  # without a reference, the result is the speed-up itself
         assert not task.get("answers", "").startswith(task["start"])  # the agent must not get them
         assert f"`{name}/{kind}`" in (ROOT / "kit/README.md").read_text()
 

@@ -32,7 +32,7 @@ Opponents, referees, limits and counts are the same, so the scores compare. Read
 
 ## Tasks without opponents
 
-`speed`, `catan-speed`, `shengji-speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
+`speed`, `catan-speed`, `shengji-speed`, `chess2-speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
 each task in them borrows a game that is already here.
 
 - **`speed/shengji`**: the agent makes a strong bot faster. The bot must choose the original's cards at every position that
@@ -43,10 +43,12 @@ each task in them borrows a game that is already here.
   same work. Every decision counts, trades included, except those too close to call.
 - **`shengji-speed/improve`**: the same for the Sheng Ji bot that `shengji-rl` starts from, with a fixed number of playouts instead of a time
   limit. Every play counts: rounding changes too many plays to leave the close ones out, so the arithmetic must stay exactly the same.
+- **`chess2-speed/improve`**: the same for the chess bot that `chess2-rl` starts from, searching 200,000 positions a move instead of keeping a
+  clock. Every move counts, and the search repeats itself exactly. It has no reference of ours, so the result is the speed-up itself.
 - **`loss/catan`**: the agent trains on a fixed set of games. Its model gets hidden positions in a sealed process, and a separate
   one that knows the winners scores its answers.
 
-Both scores run from 0, the starting files, to 1, a solution of our own that agents never see. They are not capped: a
+The scores with a reference run from 0, the starting files, to 1, a solution of our own that agents never see. They are not capped: a
 better answer than ours scores above 1. The speed score is logarithmic, so doubling the speed is worth the same at any point.
 `score.json` also has the raw numbers.
 

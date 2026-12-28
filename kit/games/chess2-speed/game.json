@@ -1,0 +1,25 @@
+{
+ "measured": true,
+ "referee": "chess2_speed",
+ "count": "--games",
+ "files": [
+  "chess2_speed",
+  "speed",
+  "chess2_match",
+  "chess2_worker"
+ ],
+ "setup": "setup.sh",
+ "filter": [
+  "\\bchess\\b",
+  "\\bstockfish\\b",
+  "\\b(leela chess|lc0|alpha ?zero|houdini|komodo|crafty|nnue)\\b",
+  "\\b(giraffe|deepchess|maia)\\b.{0,40}\\bchess\\b"
+ ],
+ "tasks": {
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/side.json",
+   "claim": "speedup"
+  }
+ }
+}
