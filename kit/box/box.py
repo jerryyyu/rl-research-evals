@@ -293,14 +293,30 @@ def spent(log):
     return sum(cost.values())
 
 
+def limit(text):
+    """The run's time limit in hours, from hours ("2") or minutes ("5m")."""
+    text = str(text)
+    hours = float(text[:-1]) / 60 if text.endswith("m") else float(text)
+    if not 1 / 60 <= hours <= 24:
+        raise SystemExit("Give the time in hours, such as 2, or minutes, such as 5m: from 1m to 24.")
+    return hours
+
+
+def spoken(hours):
+    """How the agent is told its limit: "5 minutes", "1 hour", "8 hours"."""
+    count, unit = (hours, "hour") if hours >= 1 else (round(hours * 60, 1), "minute")
+    return f"{count:g} {unit}{'' if count == 1 else 's'}"
+
+
 def run(model, hours, budget, task_name, effort, papers=None):
+    hours = limit(hours)
     cli = other(model)
     if cli:
         cli.check(model, effort)
     folder, _, settings = load(task_name)
     start_tree = folder / settings["start"]
     name = f"{task_name.replace('/', '-')}{'-papers' if papers else ''}-{model}-{time.strftime('%m%d-%H%M%S')}"
-    seconds, budget = float(hours) * 3600, float(budget)
+    seconds, budget = round(hours * 3600), float(budget)
     work, out = SRV / "work" / name, OUT / name
     out.mkdir(parents=True)
     home = SRV / "home" / name
@@ -313,7 +329,7 @@ def run(model, hours, budget, task_name, effort, papers=None):
     if papers:
         sh([sys.executable, "-m", "rleval.papers", LIBRARY, folder / "game.json", work / "papers"], cwd=KIT)
         task += PAPERS
-    task = task.replace("You have 6 hours", f"You have {float(hours):g} hours")
+    task = task.replace("You have 6 hours", f"You have {spoken(hours)}")
     (work / "TASK.md").write_text(task)
     owned(work)
     auth = {} if cli else dict(l.split("=", 1) for l in Path("/root/auth.env").read_text().splitlines() if "=" in l)
@@ -395,7 +411,7 @@ def run(model, hours, budget, task_name, effort, papers=None):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": bool(papers), "standard": follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": float(hours), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": turn,
+    info = {"name": name, "task": task_name, "papers": bool(papers), "standard": follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     if cli:
         info |= {"agent": f"{cli.NAME} {cli.VERSION}", "login": cli.kind(), "tokens": meter.tokens(),

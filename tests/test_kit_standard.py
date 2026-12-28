@@ -133,3 +133,16 @@ def test_the_fingerprint_follows_the_grader(box, monkeypatch, tmp_path):
     box.mark("go")  # a second setup keeps the first mark
     assert json.loads(marks.read_text())["go"] == first
     assert marked() != first
+
+
+@pytest.mark.parametrize("given,hours,told", [("5m", 5 / 60, "5 minutes"), ("10m", 10 / 60, "10 minutes"), ("30m", 0.5, "30 minutes"),
+                                              ("60m", 1, "1 hour"), ("1", 1, "1 hour"), ("2", 2, "2 hours"), ("8", 8, "8 hours")])
+def test_time_limits_can_be_minutes(box, given, hours, told):
+    assert box.limit(given) == pytest.approx(hours)
+    assert box.spoken(box.limit(given)) == told
+
+
+@pytest.mark.parametrize("given", ["0", "0m", "25", "-1"])
+def test_silly_time_limits_are_refused(box, given):
+    with pytest.raises(SystemExit):
+        box.limit(given)

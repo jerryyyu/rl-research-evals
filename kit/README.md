@@ -149,6 +149,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 
 ```
 ./fly-e2e.sh run opus 6 60 go/scratch            # 6 hours, at most $60 of model use
+./fly-e2e.sh run opus 5m 50 go19/scratch         # 5 minutes; for 8 hours, set MAX_HOURS=16 before `up`
 ./fly-e2e.sh run opus 6 60 go/scratch papers     # the same task, with the paper library
 ./fly-e2e.sh anchor shengji/improve 3920         # once: Release 46 against 45, sets the 100% mark
 ```
