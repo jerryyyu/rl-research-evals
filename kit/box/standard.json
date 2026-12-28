@@ -18,6 +18,7 @@
   "catan/value": 1000,
   "catan-rl/improve": 1000,
   "shengji-rl/improve": 1000,
+  "chess2-rl/improve": 100,
   "speed/shengji": 40,
   "catan-speed/improve": 60,
   "shengji-speed/improve": 40,

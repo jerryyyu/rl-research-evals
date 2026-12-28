@@ -1,0 +1,27 @@
+{
+ "referee": "chess2_match",
+ "count": "--pairs",
+ "files": [
+  "chess2_match",
+  "chess2_worker",
+  "chess2_random_bot"
+ ],
+ "setup": "setup.sh",
+ "filter": [
+  "\\bchess\\b",
+  "\\bstockfish\\b",
+  "\\b(leela chess|lc0|alpha ?zero|houdini|komodo|crafty|nnue)\\b",
+  "\\b(giraffe|deepchess|maia)\\b.{0,40}\\bchess\\b"
+ ],
+ "tasks": {
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/start.json",
+   "unseen": "ladder/hidden.json"
+  }
+ },
+ "test": {
+  "baseline": "trees/improve/start.json",
+  "games": 100
+ }
+}

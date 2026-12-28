@@ -15,6 +15,7 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
 | `catan-rl/improve` | make a self-play bot stronger, given its training code | GoodSettler, then the bot it started from | extra share of wins over the starting bot |
 | `shengji-rl/improve` | make the best from-scratch Sheng Ji bot stronger, given its training code | Release 45, then the bot it started from | extra levels per round over the starting bot |
+| `chess2-rl/improve` | make the best from-scratch chess bot stronger, given its training code | Stockfish at 100,000 positions a move, then the bot it started from | extra share of points over the starting bot |
 
 | `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `catan-speed/improve` | make a self-play Catan bot reach the same decisions in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
@@ -158,6 +159,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `shengji/improve` | 300 | 1000 |
 | `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |
 | `shengji-rl/improve` | 300 | 1000 |
+| `chess2-rl/improve` (pairs) | 20 | 100 |
 | `speed/shengji` (rounds) | 10 | 40 |
 | `catan-speed/improve` (games) | 10 | 60 |
 | `shengji-speed/improve` (rounds) | 10 | 40 |
@@ -200,7 +202,11 @@ scores from before the clock are not comparable. `test` puts it in one table wit
 `shengji-rl/improve` is read the same way: `unseen_opponent.difference` first, then `mean`. It has a clock too
 (`rleval/move_clock.py`), and does not name its hidden opponent, Release 45, to the agent. `test` is on the same scale as
 `shengji/scratch`; the deals match only if both used the same seed. One of the models we test wrote the starting bot, so that model
-improves its own work: say so when you report its score. The task is new and no model has run it yet.
+improves its own work: say so when you report its score.
+
+`chess2-rl/improve` is read the same way too. Both sides play on `chess2/scratch`'s 3+2 clock. Its hidden opponent is Stockfish at 100,000
+positions a move, which took 60% of the points from the starting bot. `test` is the match against the starting bot, so it repeats `mean`. A
+model we test wrote this starting bot as well. Full grading takes about 5 hours on 16 CPUs. No model has run it yet.
 
 For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo

@@ -13,6 +13,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | catan | `catan_table` | our bots up to the planner with offers, then GoodSettler | `improve` and `value`, starting from that planner | yes |
 | catan-rl | `catan_clock` | none: GoodSettler alone, never named to the agent | `improve`, starting from a self-play bot, its weights and its training code | yes |
 | shengji-rl | `duel_clock` | none: Release 45 alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
+| chess2-rl | `chess2_match` | none: Stockfish at 100,000 positions a move alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
 | go19-plain | `go19_match` | as go19, but nothing may be learned from data | none | yes |
 | catan-plain | `catan_table` | as catan, but nothing may be learned from data | none | yes |
 
