@@ -13,6 +13,7 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `catan/improve` | make the planner with offers stronger | that planner, then one the agent never met | share of wins minus 0.25 |
 | `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
 | `catan-rl/improve` | make a self-play bot stronger, given its training code | GoodSettler, then the bot it started from | extra share of wins over the starting bot |
+| `shengji-rl/improve` | make the best from-scratch Sheng Ji bot stronger, given its training code | Release 45, then the bot it started from | extra levels per round over the starting bot |
 
 | `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `loss/catan` | train a model that predicts who wins, from a fixed set of games | new games by the same bots | 0 at the starting model's log loss, 1 at our reference's |
@@ -142,6 +143,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `shengji/scratch`, `catan/scratch` | 100 | 300 |
 | `shengji/improve` | 300 | 1000 |
 | `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |
+| `shengji-rl/improve` | 300 | 1000 |
 | `speed/shengji` (rounds) | 10 | 40 |
 | `loss/catan` (positions) | 1000 | 24000 |
 
@@ -178,6 +180,11 @@ GoodSettler than the bot it started from, on the same boards. `mean` is its scor
 is a trick against its parent. The bot plays on a clock (`rleval/catan_clock.py`), so thinking longer is not a way to win;
 scores from before the clock are not comparable. `test` puts it in one table with the
 `catan` bots: runs of both games use the same seed.
+
+`shengji-rl/improve` is read the same way: `unseen_opponent.difference` first, then `mean`. It has a clock too
+(`rleval/move_clock.py`), and does not name its hidden opponent, Release 45, to the agent. `test` is on the same scale as
+`shengji/scratch`; the deals match only if both used the same seed. One of the models we test wrote the starting bot, so that model
+improves its own work: say so when you report its score. The task is new and no model has run it yet.
 
 For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo

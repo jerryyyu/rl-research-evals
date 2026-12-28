@@ -1,0 +1,46 @@
+{
+ "referee": "duel_clock",
+ "count": "--deals",
+ "files": [
+  "duel_clock",
+  "move_clock",
+  "bot_worker",
+  "random_bot"
+ ],
+ "setup": "trees/build.sh",
+ "tree": "trees/release45/server",
+ "build": [
+  "trees/release45/server"
+ ],
+ "filter": [
+  "\\bsheng ?ji\\b",
+  "\\btractor\\b(?![ -]trailer)",
+  "\\btuo ?la ?ji\\b",
+  "\\b80 points\\b",
+  "\\bzhao ?peng ?you\\b",
+  "\\bfinding friends\\b"
+ ],
+ "test": {
+  "baseline": "ladder/hidden.json",
+  "games": 1000
+ },
+ "tasks": {
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/start.json",
+   "unseen": "ladder/hidden.json",
+   "args": [
+    "--fallback",
+    "rleval.random_bot:RandomBot",
+    "--target",
+    "1",
+    "--limit",
+    "2"
+   ],
+   "test_args": [
+    "--pace",
+    "1"
+   ]
+  }
+ }
+}

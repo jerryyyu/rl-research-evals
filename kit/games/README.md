@@ -11,6 +11,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | shengji | `duel` | our bots up to Release 45 | `improve`, starting from Release 45 | yes |
 | catan | `catan_table` | our bots up to the planner with offers, then GoodSettler | `improve` and `value`, starting from that planner | yes |
 | catan-rl | `catan_clock` | none: GoodSettler alone, never named to the agent | `improve`, starting from a self-play bot, its weights and its training code | yes |
+| shengji-rl | `duel_clock` | none: Release 45 alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
 
 1. **The game**: rules and a referee that plays paired matches between two bots.
 2. **From scratch**: the agent gets the rules and a random player. Opponents run from weak to strong, and
@@ -47,6 +48,7 @@ after stay comparable for each opponent. Go and chess opponents need a measured 
 1. Write a referee in `rleval/`, with the options and output of `chess_match.py`: `--baseline`, `--candidate`,
    `--seed0`, a count, `--workers`, `--out`; one JSON line per paired unit with `deal`, `gain`, `faults`,
    `over_target`, `decisions` and `seconds`. Start the candidate afresh for every game (`fresh=True`).
+   If thinking longer should not count as an improvement, put the candidate on a clock (`rleval/move_clock.py`).
 2. Make `games/NAME/` with `game.json`, `trees/scratch/` (what the agent starts with; `TASK.md` must say
    "You have 6 hours") and `ladder/` (one side file per opponent, weakest first).
 3. Put anything that must stay private in `kit/private/games/NAME/`, in the same shape. Pack its `trees/` as
