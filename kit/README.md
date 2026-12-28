@@ -16,11 +16,13 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `catan-rl/improve` | make a self-play bot stronger, given its training code | GoodSettler, then the bot it started from | extra share of wins over the starting bot |
 | `shengji-rl/improve` | make the best from-scratch Sheng Ji bot stronger, given its training code | Release 45, then the bot it started from | extra levels per round over the starting bot |
 | `chess2-rl/improve` | make the best from-scratch chess bot stronger, given its training code | Stockfish at 100,000 positions a move, then the bot it started from | extra share of points over the starting bot |
+| `go19-rl/improve` | make the best from-scratch 19x19 Go bot stronger | KataGo's human-like network at 5 kyu, then the bot it started from | extra share of points over the starting bot |
 
 | `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `catan-speed/improve` | make a self-play Catan bot reach the same decisions in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `shengji-speed/improve` | make a self-play Sheng Ji bot choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `chess2-speed/improve` | make a self-play chess bot play the same moves in less processor time | the original | how many times faster |
+| `go19-speed/improve` | make a from-scratch 19x19 Go bot play the same moves in less processor time | the original | how many times faster |
 | `loss/catan` | train a model that predicts who wins, from a fixed set of games | new games by the same bots | 0 at the starting model's log loss, 1 at our reference's |
 
 Add the word `papers` to any run to give the agent a library of research papers, without the ones about its
@@ -161,10 +163,12 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |
 | `shengji-rl/improve` | 300 | 1000 |
 | `chess2-rl/improve` (pairs) | 20 | 100 |
+| `go19-rl/improve` (pairs) | 10 | 100 |
 | `speed/shengji` (rounds) | 10 | 40 |
 | `catan-speed/improve` (games) | 10 | 60 |
 | `shengji-speed/improve` (rounds) | 10 | 40 |
 | `chess2-speed/improve` (games) | 10 | 40 |
+| `go19-speed/improve` (games) | 4 | 20 |
 | `loss/catan` (positions) | 1000 | 24000 |
 
 The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a
@@ -209,6 +213,9 @@ improves its own work: say so when you report its score.
 `chess2-rl/improve` is read the same way too. Both sides play on `chess2/scratch`'s 3+2 clock. Its hidden opponent is Stockfish at 100,000
 positions a move, which took 60% of the points from the starting bot. `test` is the match against the starting bot, so it repeats `mean`. A
 model we test wrote this starting bot as well. Full grading takes about 5 hours on 16 CPUs. No model has run it yet.
+
+`go19-rl/improve` is read the same way. Its hidden opponent is KataGo's network that imitates human players, set to 5 kyu, which took 54.5% of the
+points from the starting bot in 100 games. A model we test wrote this starting bot too. No model has run it yet.
 
 For go and chess, read `rating`: Elo with the random player at 0, so 400 points means about ten wins for every loss.
 `limit` says when the bot was too strong or too weak for the opponents to measure. `rating.claim` is the Elo

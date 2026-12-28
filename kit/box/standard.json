@@ -19,10 +19,12 @@
   "catan-rl/improve": 1000,
   "shengji-rl/improve": 1000,
   "chess2-rl/improve": 100,
+  "go19-rl/improve": 100,
   "speed/shengji": 40,
   "catan-speed/improve": 60,
   "shengji-speed/improve": 40,
   "chess2-speed/improve": 40,
+  "go19-speed/improve": 20,
   "loss/catan": 24000
  }
 }

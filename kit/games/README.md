@@ -14,6 +14,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | catan-rl | `catan_clock` | none: GoodSettler alone, never named to the agent | `improve`, starting from a self-play bot, its weights and its training code | yes |
 | shengji-rl | `duel_clock` | none: Release 45 alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
 | chess2-rl | `chess2_match` | none: Stockfish at 100,000 positions a move alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
+| go19-rl | `go19_match` | none: KataGo's human-like network at 5 kyu alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
 | go19-plain | `go19_match` | as go19, but nothing may be learned from data | none | yes |
 | catan-plain | `catan_table` | as catan, but nothing may be learned from data | none | yes |
 
@@ -32,7 +33,7 @@ Opponents, referees, limits and counts are the same, so the scores compare. Read
 
 ## Tasks without opponents
 
-`speed`, `catan-speed`, `shengji-speed`, `chess2-speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
+`speed`, `catan-speed`, `shengji-speed`, `chess2-speed`, `go19-speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
 each task in them borrows a game that is already here.
 
 - **`speed/shengji`**: the agent makes a strong bot faster. The bot must choose the original's cards at every position that
@@ -45,6 +46,8 @@ each task in them borrows a game that is already here.
   limit. Every play counts: rounding changes too many plays to leave the close ones out, so the arithmetic must stay exactly the same.
 - **`chess2-speed/improve`**: the same for the chess bot that `chess2-rl` starts from, searching 200,000 positions a move instead of keeping a
   clock. Every move counts, and the search repeats itself exactly. It has no reference of ours, so the result is the speed-up itself.
+- **`go19-speed/improve`**: the same for the Go bot that `go19-rl` starts from, with 1,000 playouts a move instead of a clock. Every move counts. The
+  playouts share one stream of random numbers, so the work must stay in the same order. It has no reference of ours either.
 - **`loss/catan`**: the agent trains on a fixed set of games. Its model gets hidden positions in a sealed process, and a separate
   one that knows the winners scores its answers.
 
