@@ -80,22 +80,29 @@ a result by then. For Codex it also records the version, the kind of login, the 
 ```
 GEMINI_ONLY=1 ./fly-e2e.sh up chess                 # no Claude key needed; leave GEMINI_ONLY out to run both kinds here
 GEMINI_API_KEY=... ./fly-e2e.sh login gemini        # installs Antigravity and checks the key, which costs nothing
+./fly-e2e.sh login gemini plan                      # or this instead: sign in with your Google plan
 ./fly-e2e.sh standard gemini-4-carbon chess/scratch
 ```
 
 Models: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen` and `gemini-3.8-flash`. The box, prompt, time limit and grading are
 the same as for Claude. What differs:
 
-- **The key** is a Gemini API key from Google AI Studio. Use one with billing on: the free tier doesn't include Carbon or Neon,
-  and Google may use free-tier content to improve its products. A Google account sign-in isn't supported here.
+- **The login** is either a Gemini API key from Google AI Studio (`login gemini`, with billing on — the free tier doesn't include
+  Carbon or Neon, and Google may use free-tier content to improve its products), or your Google AI / Antigravity plan
+  (`login gemini plan`, via `agy login --no-browser` with file-based token storage in `/root/agy`). Both are kept where only root
+  can read them, lent to the agent during its run, and taken back before grading; copies left in the bot, log or home are blanked
+  out (including mid-turn renewed Google tokens). As with the other models, the agent itself could read its credential while it works.
 - **The spending cap is kept by the box**, from the tokens Antigravity logs for each request. A request in progress isn't counted
-  yet, so a run can go over by about one request. The agent could read the key while it works, as with the other models, so a
-  spend limit on the key's project is a good second guard.
+  yet, so a run can go over by about one request. On a Google plan the cap is counted (estimated at standard API prices), not billed,
+  and still kept so runs match the other models; plan quota limits still apply. With an API key, a spend limit on the key's project
+  is a good second guard.
 - **The cost is an estimate** at the prices listed in `box/agy_agent.py`, which change on January 1 and January 12, 2027.
 - **The clock** has the same words. It comes from a hook that runs before each model call, so after every command.
 - **The tools** are Antigravity's file tools and shell. A hook refuses the rest, such as web search and subagents. Antigravity
-  carries on if a hook crashes, so `run.json` lists any `forbidden_tools_used`; don't compare a run that has some.
-- **Network:** `generativelanguage.googleapis.com` only.
+  carries on if a hook crashes, so `run.json` lists any `forbidden_tools_used`; don't compare a run that has some. It also records
+  `models_seen` and flags `model_changed` if any reported model differs from the requested one.
+- **Network:** `generativelanguage.googleapis.com` with an API key, or `oauth2.googleapis.com` and `cloudcode-pa.googleapis.com`
+  on a Google plan.
 - Efforts are `low`, `medium` and `high`, and `xhigh` for Neon and Hydrogen.
 - **The version is pinned** with Google's checksum in `box/agy_agent.py`.
 

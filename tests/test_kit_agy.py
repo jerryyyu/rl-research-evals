@@ -17,6 +17,8 @@ import agy_agent as agy  # noqa: E402
 import agy_hook  # noqa: E402
 
 SECRET = "fake-gemini-key-" + "a1b2c3" * 4
+OAUTH_TOKEN = "ya29.fake-oauth-token-" + "d4e5f6" * 6
+REFRESH_TOKEN = "1//0fake-refresh-token-" + "7890ab" * 6
 AGY = os.environ.get("AGY") or shutil.which("agy")
 
 
@@ -25,6 +27,17 @@ def key(tmp_path, monkeypatch):
     path = tmp_path / "root-gemini.key"
     path.write_text(SECRET + "\n")
     monkeypatch.setattr(agy, "KEY", path)
+    monkeypatch.setattr(agy, "LOGIN", tmp_path / "missing-oauth-token")
+    return path
+
+
+@pytest.fixture
+def plan_login(tmp_path, monkeypatch):
+    path = tmp_path / "root-agy/.gemini/antigravity-cli/antigravity-oauth-token"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"token": {"access_token": OAUTH_TOKEN, "refresh_token": REFRESH_TOKEN}}))
+    monkeypatch.setattr(agy, "KEY", tmp_path / "missing-gemini.key")
+    monkeypatch.setattr(agy, "LOGIN", path)
     return path
 
 
@@ -199,7 +212,7 @@ def test_unknown_models_efforts_and_missing_keys_are_refused(key):
         agy.check("gemini-4-carbon", "medium")
 
 
-def test_settings_never_follow_a_link(tmp_path, hook):
+def test_settings_never_follow_a_link(tmp_path, hook, key):
     (tmp_path / "run/home").mkdir(parents=True)
     (tmp_path / "secret").mkdir()
     (tmp_path / "run/home/.gemini").symlink_to(tmp_path / "secret")
@@ -207,11 +220,119 @@ def test_settings_never_follow_a_link(tmp_path, hook):
     assert not list((tmp_path / "secret").iterdir()) and (tmp_path / "run/home/.gemini/config/hooks.json").is_file()
 
 
-def test_login_gemini_sends_the_key_as_a_file(laptop):
+def test_a_google_plan_run_lends_renews_and_scrubs_mid_turn_tokens(box, monkeypatch, plan_login):
+    seen = []
+    mid = "ya29.mid-turn-renewed-token-" + "123456" * 6
+    final = "ya29.final-renewed-token-" + "fedcba" * 6
+
+    def agent(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
+        seen.append((cmd, env, gate))
+        assert json.loads((home / "home/.gemini/antigravity-cli/settings.json").read_text()) == {}
+        tok_path = home / "home/.gemini/antigravity-cli/antigravity-oauth-token"
+        assert json.loads(tok_path.read_text())["token"]["access_token"] == OAUTH_TOKEN
+        # Two mid-turn renewals: mid is overwritten before take_back ever runs
+        tok_path.write_text(json.dumps({"token": {"access_token": mid, "refresh_token": REFRESH_TOKEN}}))
+        (cwd / "server/notes.txt").write_text(f"old {OAUTH_TOKEN} mid {mid} final {final} ref {REFRESH_TOKEN}\nx = 1//2 + 1//n\n")
+        tok_path.write_text(json.dumps({"token": {"access_token": final, "refresh_token": REFRESH_TOKEN}}))
+        (home / "tmp/copy").write_text(f"{OAUTH_TOKEN} {mid}")
+        write(log.name, {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-carbon-medium"}},
+              step(1, 100_000, 500_000, 20_000, text_delta=f"{OAUTH_TOKEN} {mid}"))
+        assert watch() is None
+        (cwd / "CLAIM.json").write_text('{"gain": 1}')
+        return 0
+    monkeypatch.setattr(box, "boxed", agent)
+    box.run("gemini-4-carbon", "2", "25", "go/scratch", "medium")
+    cmd, env, gate = seen[0]
+    assert cmd[0] == "agy" and gate == agy.HOSTS["google"] and "www.googleapis.com" not in gate
+    assert env.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE") == "1" and "GEMINI_API_KEY" not in env
+    assert OAUTH_TOKEN not in json.dumps([cmd, env]) and REFRESH_TOKEN not in json.dumps([cmd, env])
+    out = next(p for p in box.OUT.iterdir() if p.is_dir())
+    info = json.loads((out / "run.json").read_text())
+    assert info["agent"] == f"antigravity {agy.VERSION}" and info["login"] == "google" and info["ended"] == "finished"
+    assert info["models_seen"] == ["gemini-4-carbon-medium"] and "model_changed" not in info
+    assert json.loads(plan_login.read_text())["token"]["access_token"] == final
+    for path in box.SRV.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            for tok in (OAUTH_TOKEN, mid, final, REFRESH_TOKEN):
+                assert tok.encode() not in data, (path, tok)
+    assert "x = 1//2 + 1//n" in (box.SRV / "work" / info["name"] / "server/notes.txt").read_text()
+
+
+def test_scrub_blanks_pattern_tokens_across_block_boundaries(tmp_path):
+    for tok in ("ya29.boundary-token-" + "aB9._-" * 8, "1//0boundary-refresh-" + "zY8_-" * 8):
+        for at in range(0, 140, 7):
+            p = tmp_path / "f"
+            p.write_bytes(b"." * at + tok.encode() + b" 1//2 1//width " + b"." * 50)
+            assert agy.scrub([tmp_path], [], block=64) == ["f"]
+            out = p.read_bytes()
+            assert tok.encode() not in out and b" 1//2 1//width " in out
+
+
+def test_scrub_blanks_a_token_that_two_reads_share(tmp_path):
+    token, block, lap = b"ya29." + b"aB9_" * 50, 8192, 4096
+    for at in (block - 100, block, block + 10, block + lap - 300, block + lap - 100, block + lap - 10, 2 * block - 7):
+        p = tmp_path / "f"
+        p.write_bytes(b" " * at + token + b" " * 3 * block)
+        assert agy.scrub([tmp_path], [], block=block) == ["f"]
+        assert p.read_bytes() == b" " * at + b"x" * len(token) + b" " * 3 * block, at
+
+
+def test_scrub_leaves_code_alone(tmp_path):
+    code = b"n = 1//number_of_positions_per_worker\nint x = 1//--------------------------------------------------\n"
+    (tmp_path / "f").write_bytes(code)
+    assert agy.scrub([tmp_path], []) == [] and (tmp_path / "f").read_bytes() == code
+
+
+def test_model_switch_is_flagged_in_run_json(box, monkeypatch, plan_login):
+    def agent(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
+        write(log.name, {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-carbon-medium"}},
+              step(1, 1000, 0, 100, model="gemini-4-hydrogen-medium"))
+        (cwd / "CLAIM.json").write_text('{"gain": 1}')
+        return 0
+    monkeypatch.setattr(box, "boxed", agent)
+    box.run("gemini-4-carbon", "2", "25", "go/scratch", "medium")
+    info = json.loads(next(box.OUT.glob("*/run.json")).read_text())
+    assert info["models_seen"] == ["gemini-4-carbon-medium", "gemini-4-hydrogen-medium"] and info["model_changed"] is True
+
+
+def test_plan_login_never_follows_a_link_and_scrubs_moved_copy(tmp_path, hook, plan_login):
+    home = tmp_path / "run"
+    (home / "home").mkdir(parents=True)
+    agy.lend(home, lambda p: None)
+    # Agent moves the real folder aside inside home and replaces .gemini with a symlink to root login dir
+    moved = home / "home/stashed"
+    (home / "home/.gemini").rename(moved)
+    (home / "home/.gemini").symlink_to(plan_login.parent)
+    agy.take_back(home)
+    assert plan_login.is_file() and OAUTH_TOKEN in plan_login.read_text()
+    assert not (home / "home/.gemini").exists() and not (home / "home/.gemini").is_symlink()
+    # Scrub still blanks the moved regular copy without touching root login
+    assert agy.scrub([home], agy.known())
+    assert OAUTH_TOKEN.encode() not in (moved / "antigravity-cli/antigravity-oauth-token").read_bytes()
+    assert OAUTH_TOKEN in plan_login.read_text()
+
+
+def test_check_accepts_plan_login_and_refuses_when_missing(plan_login):
+    agy.check("gemini-4-carbon", "medium")
+    plan_login.unlink()
+    with pytest.raises(SystemExit, match="login gemini"):
+        agy.check("gemini-4-carbon", "medium")
+
+
+def test_login_gemini_keeps_api_key_default_and_adds_plan(laptop):
     start, _, folder = laptop
     fly = folder / "bin/fly"
     fly.write_text(f'#!/bin/sh\necho "$*" >> {folder}/all\ncase "$*" in "machine list"*) echo m1;; esac\n')
     finish(start("login", "gemini", GEMINI_API_KEY=SECRET))
     text = (folder / "all").read_text()
-    assert "/root/gemini.key" in text and "agy-setup" in text and "codex" not in text and SECRET not in text
-    assert start("login", "gemini").wait(30) != 0
+    assert "/root/gemini.key.new" in text and "agy-setup /root/gemini.key.new" in text
+    assert text.index("agy-setup /root/gemini.key.new") < text.index("rm -rf /root/agy")
+    assert "codex" not in text and SECRET not in text
+    (folder / "all").write_text("")
+    finish(start("login", "gemini", "plan", GEMINI_API_KEY=SECRET))
+    text = (folder / "all").read_text()
+    assert "agy-setup plan" in text and "agy login --no-browser" in text and "agy login --status" in text
+    assert text.index("agy login --status") < text.index("rm -f /root/gemini.key")
+    assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" in text and "/root/gemini.key.new" not in text and SECRET not in text
+    assert start("login", "gemini").wait(30) != 0 and start("login", "gemini", "other").wait(30) != 0

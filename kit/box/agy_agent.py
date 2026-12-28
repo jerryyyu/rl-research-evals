@@ -1,13 +1,14 @@
 """Run Google's Antigravity CLI (agy) as the agent, in the same sealed box as Claude Code. box.py calls this for gemini- models.
 
-It uses a Gemini API key, kept in /root/gemini.key, which only root can read. The agent gets it in its environment, and copies
-it leaves behind are blanked out before anything is graded. Like Claude's key, the agent itself could read it during the run.
+It uses either a Google account login in /root/agy (with file-based token storage) or a Gemini API key in /root/gemini.key,
+both readable by root alone. The login is lent to the agent during its run and taken back before anything is graded, and
+copies left behind are blanked out. Like Claude's key, the agent itself could read it during the run.
 """
-import hashlib, json, re, shlex, shutil, sys, time, urllib.error, urllib.request
+import hashlib, json, os, re, shlex, shutil, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 from agy_hook import ALLOWED
-from codex_agent import rows, scrub  # noqa: F401  box.py uses scrub from here
+from codex_agent import rows, secrets  # noqa: F401
 
 NAME, VERSION = "antigravity", "1.6.4"
 # The installer only offers the newest version, so this is the file it fetched for 1.6.4, with Google's checksum.
@@ -15,8 +16,16 @@ URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.4-4
 SHA512 = "ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272"
 BINARY = Path("/usr/local/bin/agy")
 KEY = Path("/root/gemini.key")
+LOGIN = Path("/root/agy/.gemini/antigravity-cli/antigravity-oauth-token")
 HOOK = Path("/opt/rl-clock/agy_hook.py")
 API = "generativelanguage.googleapis.com"
+HOSTS = {
+    "apikey": f"{API}:443",
+    "google": "oauth2.googleapis.com:443,cloudcode-pa.googleapis.com:443",
+}
+# Google OAuth access (ya29.*) and refresh (1//*) tokens, to blank mid-turn renewals that take_back never saw.
+# Refresh tokens start with 1//0 and are about 100 characters long. Asking for 40 leaves floor divisions and comments in a bot's code alone.
+TOKEN_RE = re.compile(rb"ya29\.[A-Za-z0-9._-]{20,}|1//0[A-Za-z0-9_-]{40,}")
 # Standard paid prices from https://ai.google.dev/gemini-api/docs/pricing on December 28, 2026: the first day (UTC) they
 # apply, then dollars per million tokens of new input, cached input and output, which includes thinking. From January 12,
 # 2027 Gemini 4 also charges 1.25 times for input it writes to its cache. The CLI doesn't say how much that is, so all new
@@ -40,12 +49,17 @@ def check(model, effort):
         raise SystemExit(f"No price for {model!r}, so its cap could not be kept. Known: {', '.join(RATES)}")
     if effort not in ("low", "medium", "high", *(["xhigh"] if model in XHIGH else [])):
         raise SystemExit(f"{model} has no {effort!r} effort.")
-    if not KEY.is_file():
-        raise SystemExit("There is no Gemini key on this machine. Run ./fly-e2e.sh login gemini first.")
+    if not KEY.is_file() and not LOGIN.is_file():
+        raise SystemExit("Antigravity is not logged in on this machine. Run ./fly-e2e.sh login gemini first.")
 
 
-def install(sh):
-    check_key()
+def install(sh, mode=None):
+    if mode != "plan":
+        check_key(Path(mode) if mode else KEY)
+    if BINARY.is_file():
+        ver = subprocess.run([BINARY, "--version"], capture_output=True, text=True)
+        if ver.returncode == 0 and ver.stdout.strip() == VERSION:
+            return
     tar = Path("/root/agy.tar.gz")
     sh(["curl", "-fsSL", "--retry", "3", "-o", tar, URL])
     with open(tar, "rb") as f:
@@ -58,9 +72,9 @@ def install(sh):
     sh([BINARY, "--version"])
 
 
-def check_key():
+def check_key(path=None):
     """List the models, which is free. The CLI itself would only notice a bad key in the middle of a run."""
-    ask = urllib.request.Request(f"https://{API}/v1beta/models?pageSize=1000", headers={"x-goog-api-key": key()})
+    ask = urllib.request.Request(f"https://{API}/v1beta/models?pageSize=1000", headers={"x-goog-api-key": key(path)})
     try:
         with urllib.request.urlopen(ask, timeout=30) as reply:
             names = {m["name"].removeprefix("models/") for m in json.load(reply)["models"]}
@@ -69,43 +83,103 @@ def check_key():
     print("The Gemini key works. Models it lists that can be run here:", ", ".join(m for m in RATES if m in names) or "none")
 
 
-def key():
-    return KEY.read_text().strip()
+def key(path=None):
+    return (path or KEY).read_text().strip()
 
 
 def known():
-    return [key().encode()]
+    return [key().encode()] if kind() == "apikey" else secrets(LOGIN.read_text())
 
 
 def kind():
-    return "apikey"
+    return "apikey" if KEY.is_file() else "google"
 
 
 def hosts():
-    return f"{API}:443"
+    return HOSTS[kind()]
 
 
 def env():
-    return {"GEMINI_API_KEY": key(), "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+    base = {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+    if kind() == "apikey":
+        return {**base, "GEMINI_API_KEY": key()}
+    return {**base, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"}
 
 
 def lend(home, owned):
-    """Write the settings and hooks afresh before every turn. The agent's HOME is home/home."""
+    """Write the settings, hooks and (for plan login) token afresh before every turn. The agent's HOME is home/home."""
     folder = Path(home) / "home/.gemini"
     for path in (folder, folder / "config", folder / "antigravity-cli"):
         if path.is_symlink():  # never follow a link the agent made
             path.unlink()
         path.mkdir(exist_ok=True)
     run = [{"command": shlex.join([sys.executable, "-I", str(HOOK)]), "timeout": 10}]
-    for path, content in ((folder / "antigravity-cli/settings.json", {"modelProvider": "gemini"}),
+    settings = {"modelProvider": "gemini"} if kind() == "apikey" else {}
+    for path, content in ((folder / "antigravity-cli/settings.json", settings),
                           (folder / "config/hooks.json", {"box": {"PreInvocation": run, "PreToolUse": [{"matcher": "*", "hooks": run}]}})):
         path.unlink(missing_ok=True)
         path.write_text(json.dumps(content))
+    token = folder / "antigravity-cli/antigravity-oauth-token"
+    token.unlink(missing_ok=True)
+    if kind() == "google":
+        shutil.copyfile(LOGIN, token)
+        os.chmod(token, 0o600)
     owned(folder)
 
 
 def take_back(home):
-    """Nothing to do: the key was only in the agent's environment."""
+    """Remove the OAuth login from the run's home. Antigravity may have renewed it, so keep the newer one."""
+    if kind() != "google":
+        return
+    folder = Path(home) / "home/.gemini"
+    if folder.is_symlink():
+        folder.unlink()
+        return
+    cli_dir = folder / "antigravity-cli"
+    if cli_dir.is_symlink():
+        cli_dir.unlink()
+        return
+    path = cli_dir / "antigravity-oauth-token"
+    if path.is_file() and not path.is_symlink():
+        try:
+            text = path.read_text()
+            if isinstance(json.loads(text), dict) and secrets(text):
+                new = LOGIN.with_name("antigravity-oauth-token.new")
+                new.touch(mode=0o600)
+                os.chmod(new, 0o600)
+                new.write_text(text)
+                new.replace(LOGIN)
+        except ValueError:
+            pass
+    path.unlink(missing_ok=True)
+
+
+def scrub(folders, known, block=1 << 24):
+    """Blank known secrets and any Google OAuth tokens (including mid-turn renewals) across regular files."""
+    changed, lap = [], max(4096, max(map(len, known), default=1) - 1)
+    for folder in folders:
+        for path in Path(folder).rglob("*"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            with open(path, "r+b") as f:
+                start = 0
+                while data := f.read(block + lap):
+                    clean = data
+                    for s in known:
+                        clean = clean.replace(s, b"x" * len(s))
+                    more = len(data) == block + lap
+                    # Leave a token that starts in the overlap to the next read, which sees all of it.
+                    clean = TOKEN_RE.sub(lambda m: m[0] if more and m.start() >= block else b"x" * len(m[0]), clean)
+                    if clean != data:
+                        f.seek(start)
+                        f.write(clean)
+                        if path.name not in changed:
+                            changed.append(path.name)
+                    if len(data) < block + lap:
+                        break
+                    start += block
+                    f.seek(start)
+    return changed
 
 
 def command(model, effort, prompt, clock, thread=None):
@@ -183,6 +257,17 @@ def price(model, used, day=None):
 def outside(log):
     """Tools that ran although the hook should have refused them. Antigravity ignores a hook that crashes, so look."""
     return sorted({s["tool_name"] for s in steps(log) if s.get("tool_name") and s["tool_name"] not in ALLOWED and s.get("state") == "DONE"})
+
+
+def models(log):
+    """Distinct model names reported in init, step_update or result events, in order seen."""
+    seen = []
+    for row in rows(log) if Path(log).exists() else ():
+        event = row.get("event")
+        body = row.get(event) if event in ("init", "step_update", "result") else None
+        if isinstance(body, dict) and isinstance(m := body.get("model"), str) and m and m not in seen:
+            seen.append(m)
+    return seen
 
 
 def last_words(log):

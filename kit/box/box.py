@@ -398,6 +398,10 @@ def run(model, hours, budget, task_name, effort, papers=None):
                  "spent_is": "estimate at standard API prices"}
     if cli is agy and (found := agy.outside(log)):
         info["forbidden_tools_used"] = found
+    if cli is agy and (seen := agy.models(log)):
+        info["models_seen"] = seen
+        if any(m not in (model, f"{model}-{effort}") for m in seen):
+            info["model_changed"] = True
     (out / "run.json").write_text(json.dumps(info, indent=1))
     keep()
     state(phase="run over", ended=why)
@@ -716,7 +720,7 @@ def main():
     if cmd == "codex-setup":
         return codex.install(sh)
     if cmd == "agy-setup":
-        return agy.install(sh)
+        return agy.install(sh, *args[:1])
     if cmd.startswith("_"):
         lock = open(SRV / "lock", "w")
         try:
