@@ -1,0 +1,6 @@
+{
+ "tree": "server",
+ "policy": "random",
+ "factory": "go_random_bot:make_bot",
+ "env": {}
+}

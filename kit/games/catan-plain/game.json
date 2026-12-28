@@ -1,0 +1,28 @@
+{
+ "referee": "catan_table",
+ "count": "--boards",
+ "files": [
+  "catan_table",
+  "catan_worker",
+  "catan_random_bot"
+ ],
+ "setup": "trees/goodsettler/build.sh",
+ "tree": "trees/scratch/server",
+ "filter": [
+  "\\bcatan\\b",
+  "\\bcatanatron\\b",
+  "\\bjsettlers\\b",
+  "settlers of"
+ ],
+ "test": {
+  "baseline": "ladder/6-goodsettler.json",
+  "games": 300
+ },
+ "tasks": {
+  "scratch": {
+   "start": "trees/scratch",
+   "ladder": "ladder",
+   "equal_time": true
+  }
+ }
+}

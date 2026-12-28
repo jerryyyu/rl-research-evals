@@ -1,0 +1,6 @@
+{
+ "tree": "..",
+ "policy": "human:rank_5k:1",
+ "factory": "engine_bot:make_bot",
+ "env": {}
+}

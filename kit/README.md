@@ -25,7 +25,7 @@ Add the word `papers` to any run to give the agent a library of research papers,
 own game. Run the same task with and without it to see whether a model can use research.
 [games/README.md](games/README.md) explains the layers and how to add a game.
 
-**The private folder.** `go/scratch`, `go19/scratch`, `chess/scratch` and `chess2/scratch` work from this repository alone. The rest need `kit/private/`, which is
+**The private folder.** `go/scratch`, `go19/scratch`, `go19-plain/scratch`, `chess/scratch` and `chess2/scratch` work from this repository alone. The rest need `kit/private/`, which is
 not published: starting bots and opponents (`games/`), stronger reference bots (`anchors/`) and the paper
 library (`papers.jsonl.gz`). Git ignores that folder, and `results/`: keep both out of commits.
 

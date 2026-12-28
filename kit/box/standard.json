@@ -7,11 +7,13 @@
  "games": {
   "go/scratch": 100,
   "go19/scratch": 50,
+  "go19-plain/scratch": 50,
   "chess/scratch": 100,
   "chess2/scratch": 50,
   "shengji/scratch": 300,
   "shengji/improve": 1000,
   "catan/scratch": 300,
+  "catan-plain/scratch": 300,
   "catan/improve": 1000,
   "catan/value": 1000,
   "catan-rl/improve": 1000,

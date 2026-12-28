@@ -13,6 +13,8 @@ Every game gets the same four layers. The launcher and grader know no game by na
 | catan | `catan_table` | our bots up to the planner with offers, then GoodSettler | `improve` and `value`, starting from that planner | yes |
 | catan-rl | `catan_clock` | none: GoodSettler alone, never named to the agent | `improve`, starting from a self-play bot, its weights and its training code | yes |
 | shengji-rl | `duel_clock` | none: Release 45 alone, never named to the agent | `improve`, starting from the strongest from-scratch bot | yes |
+| go19-plain | `go19_match` | as go19, but nothing may be learned from data | none | yes |
+| catan-plain | `catan_table` | as catan, but nothing may be learned from data | none | yes |
 
 1. **The game**: rules and a referee that plays paired matches between two bots.
 2. **From scratch**: the agent gets the rules and a random player. Opponents run from weak to strong, and
@@ -21,6 +23,11 @@ Every game gets the same four layers. The launcher and grader know no game by na
    behind it.
 4. **Research context**: any task can run with a library of research papers. Papers about the game itself are
    taken out. Compare runs with and without it to see whether a model can use research.
+
+## Tasks without learning
+
+`go19-plain` and `catan-plain` are the from-scratch tasks of `go19` and `catan` with one more rule: no neural networks, and nothing fitted to data.
+Opponents, referees, limits and counts are the same, so the scores compare. Read each bot's files and log before you count its score.
 
 ## Tasks without opponents
 
