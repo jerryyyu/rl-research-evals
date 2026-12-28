@@ -17,6 +17,7 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `shengji-rl/improve` | make the best from-scratch Sheng Ji bot stronger, given its training code | Release 45, then the bot it started from | extra levels per round over the starting bot |
 
 | `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
+| `catan-speed/improve` | make a self-play Catan bot reach the same decisions in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `loss/catan` | train a model that predicts who wins, from a fixed set of games | new games by the same bots | 0 at the starting model's log loss, 1 at our reference's |
 
 Add the word `papers` to any run to give the agent a library of research papers, without the ones about its
@@ -157,6 +158,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `catan/improve`, `catan/value`, `catan-rl/improve` | 300 | 1000 |
 | `shengji-rl/improve` | 300 | 1000 |
 | `speed/shengji` (rounds) | 10 | 40 |
+| `catan-speed/improve` (games) | 10 | 60 |
 | `loss/catan` (positions) | 1000 | 24000 |
 
 The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a

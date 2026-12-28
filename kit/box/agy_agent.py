@@ -27,7 +27,7 @@ HOSTS = {
               "cloudcode-pa.googleapis.com:443=*,daily-cloudcode-pa.googleapis.com:443=*",
 }
 CERT = Path("/root/gate/gate.pem")  # the gate's certificate and key, for root alone
-ROOTS = Path("/etc/ssl/certs/ca-certificates.crt")
+ROOTS = next((p for p in map(Path, ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem")) if p.is_file()), None)  # Debian, macOS
 TRUST = Path("/opt/rl-gate/trust.pem")  # what agy trusts: the usual certificates and the gate's
 # Google OAuth access (ya29.*) and refresh (1//*) tokens, to blank mid-turn renewals that take_back never saw.
 # Refresh tokens start with 1//0 and are about 100 characters long. Asking for 40 leaves floor divisions and comments in a bot's code alone.

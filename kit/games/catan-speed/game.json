@@ -1,0 +1,34 @@
+{
+ "measured": true,
+ "referee": "catan_speed",
+ "count": "--games",
+ "files": [
+  "catan_speed",
+  "speed",
+  "catan_table",
+  "catan_worker",
+  "catan_random_bot"
+ ],
+ "setup": "trees/build.sh",
+ "tree": "trees/improve/server",
+ "filter": [
+  "\\bcatan\\b",
+  "\\bcatanatron\\b",
+  "\\bjsettlers\\b",
+  "settlers of"
+ ],
+ "tasks": {
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/side.json",
+   "args": [
+    "--steady",
+    "@trees/improve/noise/1.json",
+    "--steady",
+    "@trees/improve/noise/2.json"
+   ],
+   "claim": "speedup",
+   "reference": 2.2
+  }
+ }
+}
