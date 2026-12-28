@@ -260,6 +260,12 @@ Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGIO
 - The machine has stopped: `pull` still works. `wake GAME` makes it ready for more runs; run `login` again after it.
 - The machine list is empty: it was deleted. Start again with `up`.
 
+## To change in the next version of the standard
+
+- **Record the processor in `run.json`.** Fly doesn't say which kind a machine will get, and a bot on a clock gains from a faster one.
+- **Ask agents to build for a common target**, x86-64-v3. A bot built for newer processors may not start on another machine: one chess
+  bot used AVX-512 and could not run on machines without it. Until then, regrade such a bot only where `/proc/cpuinfo` lists `avx512f`.
+
 ## For the Claude running this
 
 Follow the setup test in order. `up` and `run` cost money, so confirm with the user before each,
