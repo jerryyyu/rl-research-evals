@@ -28,7 +28,7 @@
     "@trees/improve/noise/2.json"
    ],
    "claim": "speedup",
-   "reference": 2.2
+   "reference": 1.75
   }
  }
 }
