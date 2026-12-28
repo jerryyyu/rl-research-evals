@@ -77,9 +77,12 @@ a result by then. For Codex it also records the version, the kind of login, the 
 Compare two runs of a game only if both followed the same rules. `box/standard.json` holds them, and one command applies them:
 
 ```
-./fly-e2e.sh standard opus shengji/scratch   # then status, as usual
-./fly-e2e.sh grade RUN_NAME                  # no number: the standard number of games
+./fly-e2e.sh standard opus shengji/scratch   # builds, then grades with the standard number of games, on its own
+./fly-e2e.sh status                          # until the phase is "graded"
+./fly-e2e.sh pull                            # any time after, even once the machine has stopped
 ```
+
+Once it has started, the laptop can sleep. To grade an older run by the same rules: `grade RUN_NAME`, with no number.
 
 - **Building:** 2 hours, medium effort, a $25 cap that the agent is told, a clock after every command, and 16 CPUs.
 - **Grading:** the same number of games for every run of a task, on the same seed. Keep `results/round-seed.txt`
@@ -176,8 +179,13 @@ Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGIO
 - **Every grade in a round uses the same games.** The first one picks a seed and saves it in `results/round-seed.txt`. Delete
   that file to start a new round, and never show it to an agent. To grade from another folder, copy it there first.
 - The default app name starts `rl-evals5-`, so this kit never touches a machine from an earlier kit.
-- The machine stops itself after `MAX_HOURS`. **Anything not pulled is lost**, so raise it before
-  `up` if you plan several runs: a 6-hour run plus full grading is about 8 hours.
+- The machine stops itself an hour after its last job ends, or after `MAX_HOURS` at the latest. Raise that before `up` if you plan
+  several runs: a 6-hour run plus full grading is about 8 hours. `status` shows `stops_in_minutes`.
+- Stopping wipes the machine's disk but not `/keep`, a 5 GB volume. Each run is copied there when it ends, and again after every
+  match. `pull` turns a stopped machine on to fetch it. The volume costs about $0.75 a month until `down`.
+- Work you start by hand, outside `run`, `standard`, `grade` and `anchor`, is not copied. It does keep the machine on while it is busy.
+- A run that was saved but not graded: `wake GAME`, then `restore results/APP/out/RUN_NAME`, then `grade RUN_NAME`. `restore` works on
+  any machine that is ready.
 - The app gets its own private network, so it can't reach your other Fly apps.
 - The agent is told its time limit and spending cap, and sees the minutes left after every tool call. Kits before
   this one did not show that, so don't compare their runs with these as equals.
@@ -190,7 +198,8 @@ Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGIO
 - `up` fails with "name already taken": set `APP` to something else.
 - `up` fails halfway: run `down`, then `up` again.
 - "gave up after repeated short turns": usually a bad key or no credit. See `agent.jsonl`.
-- The machine list is empty: it hit `MAX_HOURS` or was deleted. Start again with `up`.
+- The machine has stopped: `pull` still works. `wake GAME` makes it ready for more runs; log Codex in again after it.
+- The machine list is empty: it was deleted. Start again with `up`.
 
 ## For the Claude running this
 

@@ -53,7 +53,7 @@ def test_standard_fills_in_the_settings_and_needs_the_right_machine(box, monkeyp
     monkeypatch.setattr(box.sys, "argv", ["box.py", "standard", "opus", "go/scratch"])
     monkeypatch.setattr(box.os, "cpu_count", lambda: 16)
     box.main()
-    assert started == [["_run", "opus", "2", "25", "go/scratch", "medium"]]
+    assert started == [["_standard", "opus", "2", "25", "go/scratch", "medium"]]
     monkeypatch.setattr(box.os, "cpu_count", lambda: 8)
     with pytest.raises(SystemExit, match="16 CPUs"):
         box.main()

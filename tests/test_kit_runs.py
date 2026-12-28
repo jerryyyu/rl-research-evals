@@ -62,6 +62,10 @@ def box(tmp_path, monkeypatch):
     (tmp_path / "auth.env").write_text("ANTHROPIC_API_KEY=test\n")
     (tmp_path / "srv/out").mkdir(parents=True)
     monkeypatch.setattr(box, "KIT", KIT)
+    monkeypatch.setattr(box, "KEEP", tmp_path / "keep")
+    monkeypatch.setattr(box, "check_volume", lambda: None)
+    monkeypatch.setattr(box, "SEEDS", tmp_path / "seeds")
+    monkeypatch.setattr(box, "UPLOAD", tmp_path / "restore.tar.gz")
     monkeypatch.setattr(box, "GAMES", KIT / "games")
     monkeypatch.setattr(box, "SRV", tmp_path / "srv")
     monkeypatch.setattr(box, "OUT", tmp_path / "srv/out")
@@ -189,3 +193,103 @@ def test_a_finished_bot_can_become_an_opponent(tmp_path):
         names = set(t.getnames())
     assert {"trees/old/a.py", "trees/opponents/6-agent/net.npz"} <= names and not [n for n in names if "games.jsonl" in n]
     assert add("6-agent").returncode != 0 and add("../x").returncode != 0
+
+
+def finished_run(box, monkeypatch, ended="CLAIM.json"):
+    def agent(cmd, cwd, env, log, limit, gate=False, home=None):
+        (cwd / "server/net.npz").write_bytes(b"trained")
+        if ended:
+            (cwd / ended).write_text('{"elo": 1}')
+        return 0
+    monkeypatch.setattr(box, "boxed", agent)
+
+
+def test_a_standard_run_is_graded_without_the_laptop(box, tmp_path, monkeypatch):
+    finished_run(box, monkeypatch)
+    graded = []
+    monkeypatch.setattr(box, "grade", lambda *a: graded.append(a))
+    (tmp_path / "seeds").mkdir()
+    (tmp_path / "seeds/go").write_text("123\n")
+    box.standard("opus", "2", "25", "go/scratch", "medium")
+    assert [g[1:] for g in graded] == [("123", "standard")] and graded[0][0].startswith("go-scratch-opus-")
+
+
+def test_a_run_whose_agent_never_worked_is_not_graded(box, tmp_path, monkeypatch):
+    finished_run(box, monkeypatch, ended=None)
+    monkeypatch.setattr(box, "grade", lambda *a: pytest.fail("graded"))
+    (tmp_path / "seeds").mkdir()
+    (tmp_path / "seeds/go").write_text("123\n")
+    box.standard("opus", "2", "25", "go/scratch", "medium")
+
+
+def test_a_run_survives_the_disk_being_wiped(box, tmp_path, monkeypatch):
+    finished_run(box, monkeypatch)
+    (tmp_path / "keep").mkdir()
+    name = box.run("opus", "2", "25", "go/scratch", "medium")
+    (box.OUT / name / "score.json").write_text("{}")
+    box.keep()
+    assert (tmp_path / "keep/out" / name / "score.json").exists()
+    shutil.rmtree(box.SRV)
+    box.OUT.mkdir(parents=True)
+    box.restore(name)
+    assert (box.SRV / "work" / name / "server/net.npz").read_bytes() == b"trained"
+    assert (box.OUT / name / "run.json").exists() and not (box.OUT / name / "score.json").exists()
+    with pytest.raises(SystemExit, match="already here"):
+        box.restore(name)
+
+
+def test_a_pulled_run_can_be_put_back(box, tmp_path, monkeypatch):
+    finished_run(box, monkeypatch)
+    name = box.run("opus", "2", "25", "go/scratch", "medium")
+    (box.OUT / name / "duel.jsonl").write_text("the graded games")
+    with tarfile.open(box.UPLOAD, "w:gz") as t:
+        t.add(box.OUT / name, arcname=name)
+    shutil.rmtree(box.SRV)
+    box.OUT.mkdir(parents=True)
+    box.restore(name)
+    assert (box.SRV / "work" / name / "side.json").exists() and not box.UPLOAD.exists()
+    assert not list(box.SRV.rglob("duel.jsonl"))
+
+
+def test_a_full_volume_does_not_stop_the_run(box, tmp_path, monkeypatch):
+    (tmp_path / "keep").mkdir()
+
+    def full(*a, **k):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(box.shutil, "copytree", full)
+    box.keep()
+    assert "No space" in json.loads(box.STATE.read_text())["keep_error"]
+
+
+def test_the_machine_stops_only_when_idle_and_past_its_time(tmp_path):
+    at, load = tmp_path / "stop-at", tmp_path / "load"
+
+    def stops(when, busy, hours="1"):
+        at.unlink(missing_ok=True)
+        if when is not None:
+            at.write_text(str(when))
+        load.write_text(f"9.0 9.0 {busy} 1/2 3\n")
+        try:
+            subprocess.run(["sh", KIT / "box/keeper.sh", hours], env={"PATH": "/usr/bin:/bin", "STOP_AT": str(at), "LOAD": str(load), "WAIT": "0.1"}, timeout=2, check=True)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    assert stops(1, "0.40") and stops(None, "9.9", "0")
+    assert not stops(1, "3.10") and not stops(None, "0.00") and not stops(10**10, "0.00")
+
+
+def test_standard_sends_the_seed_and_records_it(laptop):
+    start, calls, folder = laptop
+    finish(start("standard", "opus", "go/scratch"))
+    assert calls() == [["standard", "opus", "go/scratch"]]
+    seed = (folder / "results/round-seed.txt").read_text().strip()
+    assert f"seed={seed} deals=standard" in (folder / "results/seeds.txt").read_text()
+
+
+def test_restore_sends_the_run_folder(laptop):
+    start, calls, folder = laptop
+    (folder / "old/go-scratch-x").mkdir(parents=True)
+    assert start("restore", "old/go-scratch-x").wait(30) != 0
+    (folder / "old/go-scratch-x/bot.tar.gz").write_bytes(b"x")
+    finish(start("restore", "old/go-scratch-x"))
+    assert calls() == [["restore", "go-scratch-x"]]

@@ -1,6 +1,6 @@
 """Runs on the Fly machine. The laptop script calls it; you should not need to.
 
-setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | status
+setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | restore NAME | status
 """
 import fcntl, hashlib, json, os, shutil, subprocess, sys, tarfile, time, uuid
 from pathlib import Path
@@ -11,6 +11,9 @@ import codex_agent as codex  # noqa: E402
 KIT, SRV = Path("/opt/kit"), Path("/srv")
 GAMES, OUT, STATE = KIT / "games", SRV / "out", SRV / "state.json"
 REFEREE = ("__init__", "duel", "paired")  # what every game needs; game.json names the rest
+KEEP = Path("/keep")  # a volume: it survives the machine stopping, which wipes everything else
+SEEDS, UPLOAD = Path("/root/seeds"), Path("/root/restore.tar.gz")
+IDLE = 3600  # seconds the machine stays on after its last job
 CLOCK = Path("/opt/rl-clock/clock.py")  # outside the kit, which the agent cannot see
 LIBRARY = KIT / "private/papers.jsonl.gz"
 PAPERS = """
@@ -53,6 +56,34 @@ def state(**kw):
     new.replace(STATE)  # so status never reads half a file
 
 
+def check_volume():
+    if not os.path.ismount(KEEP):
+        raise SystemExit("No volume at /keep, so results would be lost when the machine stops. Make the machine with up.")
+    KEEP.chmod(0o700)  # finished runs are not for agents or bots to read
+
+
+def keep():
+    """Copy every run's results to the volume. A failure is reported, not raised: the run itself is still good."""
+    if not KEEP.is_dir():
+        return
+
+    def copy(source, target):
+        a, b = os.stat(source), os.stat(target) if os.path.exists(target) else None
+        if not b or (a.st_size, int(a.st_mtime)) != (b.st_size, int(b.st_mtime)):
+            shutil.copy2(source, target)
+    try:
+        shutil.copytree(OUT, KEEP / "out", copy_function=copy, dirs_exist_ok=True)
+        state(kept=time.strftime("%FT%TZ", time.gmtime()), keep_error=None)
+    except (OSError, shutil.Error) as exc:
+        print("could not copy to /keep:", exc, flush=True)
+        state(keep_error=str(exc)[:300])
+
+
+def rest():
+    """Let keeper.sh stop the machine once it has been idle for a while."""
+    (SRV / "stop-at").write_text(str(int(time.time()) + IDLE))
+
+
 def compile_bot(server):
     sh([sys.executable, "setup.py", "-q", "build_ext", "--inplace"], cwd=server)
 
@@ -66,6 +97,7 @@ def unpack(tar, dest):
 def setup(*only):
     """Prepare the machine, for the named games or for all of them."""
     if not os.environ.get("BOX_TEST"):
+        check_volume()
         sh("apt-get update -qq && apt-get install -y -qq iproute2 procps nodejs npm ripgrep >/dev/null")
         sh([sys.executable, "-m", "pip", "install", "-q", "numpy", "cython", "setuptools"])
         sh([sys.executable, "-m", "pip", "install", "-q", "torch", "--index-url", "https://download.pytorch.org/whl/cpu"])
@@ -202,7 +234,7 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
     front = f"{sys.executable} {KIT}/box/gate.py inner {sock} & sleep 1; " if gate else ""
     hide = ("set -e; mount --make-rprivate /; mkdir -p /mnt/bot; "
             f"mount --bind {cwd} /mnt/bot; mount --bind {home}/home /home/agent; mount --bind {home}/tmp /tmp; "
-            f"for d in {KIT} {SRV}; do mount -t tmpfs -o mode=755 none $d; done; cd /mnt/bot; ") if home else ""
+            f"for d in {KIT} {SRV} {KEEP}; do [ -d $d ] || continue; mount -t tmpfs -o mode=755 none $d; done; cd /mnt/bot; ") if home else ""
     inner = f'ip link set lo up; {front}{hide}exec setpriv --reuid {UID} --regid {UID} --clear-groups --no-new-privs "$@"'
     full = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc",
             "bash", "-c", inner, "x", *map(str, cmd)]
@@ -346,9 +378,9 @@ def run(model, hours, budget, task_name, effort, papers=None):
             break
     if gpt and (leaked := codex.scrub([work, out, home], known)):
         print("removed copies of the login from", leaked, flush=True)
-    for keep in ("CLAIM.json", "side.json"):
-        if (work / keep).is_file() and not (work / keep).is_symlink():
-            shutil.copy2(work / keep, out / keep)
+    for file in ("CLAIM.json", "side.json"):
+        if (work / file).is_file() and not (work / file).is_symlink():
+            shutil.copy2(work / file, out / file)
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
@@ -358,7 +390,53 @@ def run(model, hours, budget, task_name, effort, papers=None):
         info |= {"agent": f"codex {codex.VERSION}", "login": codex.kind(), "tokens": meter.tokens(),
                  "spent_is": "estimate at standard API prices"}
     (out / "run.json").write_text(json.dumps(info, indent=1))
+    keep()
     state(phase="run over", ended=why)
+    return name
+
+
+def standard(*args):
+    """A run and then its grading, so that neither needs the laptop."""
+    name = run(*args)
+    seed = SEEDS / args[3].split("/")[0]
+    info = json.loads((OUT / name / "run.json").read_text())
+    if info["ended"] not in ("finished", "time up", "budget spent"):  # the agent never worked, so there is nothing to grade
+        return
+    if seed.exists():
+        grade(name, seed.read_text().strip(), "standard")
+
+
+def restore(name):
+    """Put a saved run back, from the laptop's copy or from the volume, so that it can be graded."""
+    if Path(name).name != name:
+        raise SystemExit("Give the run's name only.")
+    work, out = SRV / "work" / name, OUT / name
+    if work.exists():
+        raise SystemExit(f"{name} is already here.")
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    source = SRV / "scratch" / uuid.uuid4().hex
+    if UPLOAD.exists():
+        unpack(UPLOAD, source)
+        UPLOAD.unlink()
+        source /= name
+    else:
+        source = KEEP / "out" / name
+    for file in ("run.json", "CLAIM.json", "side.json", "changes.diff", "agent.jsonl", "bot.tar.gz"):  # not the old scores
+        if (source / file).is_file():
+            shutil.copy2(source / file, out / file)
+    if source.parent != KEEP / "out":  # old match files show which games are graded
+        shutil.rmtree(source.parent)
+    if not (out / "run.json").exists() or not (out / "bot.tar.gz").exists():
+        shutil.rmtree(out)
+        raise SystemExit(f"No run.json and bot.tar.gz for {name}.")
+    work.parent.mkdir(exist_ok=True)
+    with tarfile.open(out / "bot.tar.gz") as t:
+        t.extractall(work.parent, filter="data")
+    if not (work / "side.json").exists():
+        raise SystemExit(f"The saved bot is not {name}, or has no side.json.")
+    owned(work)
+    print("restored", name)
 
 
 def save_bot(work, tar, limit=10**9):
@@ -415,6 +493,7 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=(), args
         state(phase=f"grading failed: {Path(baseline).stem} forfeited {result['faults']['baseline']} moves; see {out}/duel.jsonl")
         raise SystemExit(1)
     (out / "score.json").write_text(json.dumps(result, indent=1))
+    keep()
     state(phase="match done")
     return result
 
@@ -441,6 +520,9 @@ def grade(name, seed, deals):
     work, out = SRV / "work" / name, OUT / name
     ran = json.loads((out / "run.json").read_text())
     task = ran["task"]
+    if not (out / "bot.tar.gz").exists():
+        save_bot(work, out / "bot.tar.gz")
+    keep()
     folder, game, settings = load(task)
     usual = STANDARD["games"].get(task)
     if deals == "standard":
@@ -471,6 +553,7 @@ def grade(name, seed, deals):
     result["graded_by"] = {"standard": ran.get("standard") if deals == usual else None, "games": deals, "cpus": os.cpu_count(),
                            "grader": json.loads(marks.read_text()).get(task.split("/")[0]) if marks.exists() else None}
     (out / "score.json").write_text(json.dumps(result, indent=1))
+    keep()
     state(phase="graded", score=str(out / "score.json"))
 
 
@@ -597,6 +680,8 @@ def status():
         s["last"] = last[-400:]
     if s.get("phase") == "playing" and os.path.exists(s["progress"]):
         s["deals_done"] = sum(1 for _ in open(s["progress"]))
+    if (SRV / "stop-at").exists():
+        s["stops_in_minutes"] = max(0, round((int((SRV / "stop-at").read_text()) - time.time()) / 60))
     s["tasks"] = offered()
     s["runs"] = sorted(p.name for p in OUT.iterdir() if p.is_dir()) if OUT.exists() else []
     print(json.dumps(s, indent=1))
@@ -605,6 +690,7 @@ def status():
 def main():
     os.environ["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" if not os.environ.get("BOX_TEST") else os.environ["PATH"]
     cmd, *args = sys.argv[1:]
+    job = "_" + cmd
     if cmd == "standard":  # standard MODEL GAME/TASK [papers]
         if len(args) < 2:
             raise SystemExit(__doc__)
@@ -614,7 +700,10 @@ def main():
     if cmd == "status":
         return status()
     if cmd == "setup":
-        return setup(*args)
+        setup(*args)
+        return rest()
+    if cmd == "restore":
+        return restore(*args)
     if cmd == "codex-setup":
         return codex.install(sh)
     if cmd.startswith("_"):
@@ -623,11 +712,15 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SystemExit("busy")
+        (SRV / "stop-at").unlink(missing_ok=True)
         try:
-            {"_run": run, "_grade": grade, "_anchor": anchor}[cmd](*args)
+            {"_run": run, "_standard": standard, "_grade": grade, "_anchor": anchor}[cmd](*args)
         except Exception as exc:
             state(phase=f"failed: {type(exc).__name__}: {exc}")
             raise
+        finally:
+            keep()
+            rest()
         return
     if cmd not in ("run", "grade", "anchor"):
         raise SystemExit(__doc__)
@@ -649,7 +742,7 @@ def main():
         except OSError:
             raise SystemExit("The box is busy. Check status.")
     log = open(SRV / "out/job.log", "a")
-    subprocess.Popen([sys.executable, __file__, "_" + cmd, *args], stdin=subprocess.DEVNULL, stdout=log,
+    subprocess.Popen([sys.executable, __file__, job, *args], stdin=subprocess.DEVNULL, stdout=log,
                      stderr=log, start_new_session=True)
     print("started", cmd, *(args if cmd == "run" else args[:1]))
 
