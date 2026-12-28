@@ -31,7 +31,7 @@ prepare() {
   for _ in $(seq 30); do on true >/dev/null 2>&1 && break; sleep 5; done
   on true
   auth=$(mktemp); trap 'rm -f "$auth"' EXIT; chmod 600 "$auth"
-  if [ -n "${CODEX_ONLY:-}" ]; then :   # no Claude key on this machine, even if one is set here
+  if [ -n "${CODEX_ONLY:-}${GEMINI_ONLY:-}" ]; then :   # no Claude key on this machine, even if one is set here
   elif [ -n "${ANTHROPIC_API_KEY:-}" ]; then echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" > "$auth"
   elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN" > "$auth"; fi
   put "$auth" /root/auth.env 0600
@@ -43,9 +43,10 @@ prepare() {
 
 case "${1:-help}" in
 up)       # up [GAME...]   the machine, ready for these games only; without a name, for all of them, which takes longer
-  if [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}${CODEX_ONLY:-}" ]; then
+  if [ -z "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}${CODEX_ONLY:-}${GEMINI_ONLY:-}" ]; then
     echo "Set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN from 'claude setup-token'."
-    echo "For a machine that only runs gpt- models, set CODEX_ONLY=1 and run login afterwards."; exit 1; fi
+    echo "For a machine that only runs gpt- models, set CODEX_ONLY=1 and run login afterwards."
+    echo "For one that only runs gemini- models, set GEMINI_ONLY=1 and run login gemini afterwards."; exit 1; fi
   # A private network of its own, so this box cannot reach your other Fly apps.
   "$FLY" apps create "$APP" --network "$APP-net" ${ORG:+--org "$ORG"} -y
   "$FLY" volumes create keep -a "$APP" --region "$REGION" --size 5 --yes   # finished runs are copied here
@@ -55,11 +56,15 @@ up)       # up [GAME...]   the machine, ready for these games only; without a na
 wake)     # wake [GAME...]   turns a stopped machine on again. Its disk was wiped; saved runs are still in /keep
   "$FLY" machine start "$(machine)" -a "$APP"
   prepare "${@:2}" ;;
-login)    # login [key]   installs Codex and logs it in, for gpt- models: your ChatGPT plan, or OPENAI_API_KEY with key
+login)    # login [key|gemini]   for gpt- models, Codex with your ChatGPT plan, or OPENAI_API_KEY with key; for gemini- models, Antigravity with GEMINI_API_KEY
   case "${2:-}" in
     "") ;;
     key) [ -n "${OPENAI_API_KEY:-}" ] || { echo "Set OPENAI_API_KEY first."; exit 1; } ;;
-    *) echo "login, or login key"; exit 1 ;;
+    gemini) [ -n "${GEMINI_API_KEY:-}" ] || { echo "Set GEMINI_API_KEY first."; exit 1; }
+      auth=$(mktemp); trap 'rm -f "$auth"' EXIT; chmod 600 "$auth"; echo "$GEMINI_API_KEY" > "$auth"
+      put "$auth" /root/gemini.key 0600
+      box agy-setup && echo "Antigravity is ready."; exit ;;
+    *) echo "login, login key or login gemini"; exit 1 ;;
   esac
   box codex-setup
   on install -d -m 0700 /root/codex

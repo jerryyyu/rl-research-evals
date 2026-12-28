@@ -6,7 +6,7 @@ and taken away before anything is graded. Like Claude's key, the agent itself co
 import json, os, re, shutil, subprocess
 from pathlib import Path
 
-VERSION = "0.180.0"
+NAME, VERSION = "codex", "0.180.0"
 LOGIN = Path("/root/codex/auth.json")
 HOSTS = {"chatgpt": "chatgpt.com:443,auth.openai.com:443", "apikey": "api.openai.com:443"}
 # Dollars per million tokens: input, cached input, output. Standard short-context API prices from
@@ -59,6 +59,18 @@ def command(model, effort, prompt, clock, thread=None, extra=()):
 
 def kind():
     return "apikey" if json.loads(LOGIN.read_text()).get("OPENAI_API_KEY") else "chatgpt"
+
+
+def hosts():
+    return HOSTS[kind()]
+
+
+def env():
+    return {"CODEX_HOME": "/home/agent/.codex"}
+
+
+def known():
+    return secrets(LOGIN.read_text())
 
 
 def rows(path):

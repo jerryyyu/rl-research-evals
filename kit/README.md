@@ -1,6 +1,6 @@
 # Run the end-to-end RL tasks on Fly
 
-An agent (Claude Code, or Codex for `gpt-` models) gets a few hours, then the machine grades its bot on games it never saw.
+An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` models) gets a few hours, then the machine grades its bot on games it never saw.
 
 | Task | The agent has to | Graded against | A score of |
 | --- | --- | --- | --- |
@@ -71,6 +71,34 @@ The box, prompt, time limit, clock after every command, early-stop handling and 
 
 `run.json` says how every run `ended`, for Claude too: `time up` or `budget spent` means it was cut off, even if it had `claimed`
 a result by then. For Codex it also records the version, the kind of login, the tokens and the cap.
+
+## Gemini models, with Antigravity
+
+`run` and `standard` use Google's Antigravity CLI (`agy`) for a model whose name starts with `gemini-`. Set it up once per machine:
+
+```
+GEMINI_ONLY=1 ./fly-e2e.sh up chess                 # no Claude key needed; leave GEMINI_ONLY out to run both kinds here
+GEMINI_API_KEY=... ./fly-e2e.sh login gemini        # installs Antigravity and checks the key, which costs nothing
+./fly-e2e.sh standard gemini-4-carbon chess/scratch
+```
+
+Models: `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen` and `gemini-3.8-flash`. The box, prompt, time limit and grading are
+the same as for Claude. What differs:
+
+- **The key** is a Gemini API key from Google AI Studio. Use one with billing on: the free tier doesn't include Carbon or Neon,
+  and Google may use free-tier content to improve its products. A Google account sign-in isn't supported here.
+- **The spending cap is kept by the box**, from the tokens Antigravity logs for each request. A request in progress isn't counted
+  yet, so a run can go over by about one request. The agent could read the key while it works, as with the other models, so a
+  spend limit on the key's project is a good second guard.
+- **The cost is an estimate** at the prices listed in `box/agy_agent.py`, which change on January 1 and January 12, 2027.
+- **The clock** has the same words. It comes from a hook that runs before each model call, so after every command.
+- **The tools** are Antigravity's file tools and shell. A hook refuses the rest, such as web search and subagents. Antigravity
+  carries on if a hook crashes, so `run.json` lists any `forbidden_tools_used`; don't compare a run that has some.
+- **Network:** `generativelanguage.googleapis.com` only.
+- Efforts are `low`, `medium` and `high`, and `xhigh` for Neon and Hydrogen.
+- **The version is pinned** with Google's checksum in `box/agy_agent.py`.
+
+`tests/test_kit_agy.py` runs the real CLI against a stand-in server if `agy` is installed. It has not yet run on a Fly machine.
 
 ## The standard: runs you want to compare
 
@@ -198,7 +226,7 @@ Set before `up`, and keep `APP` the same for every command: `APP`, `ORG`, `REGIO
 - `up` fails with "name already taken": set `APP` to something else.
 - `up` fails halfway: run `down`, then `up` again.
 - "gave up after repeated short turns": usually a bad key or no credit. See `agent.jsonl`.
-- The machine has stopped: `pull` still works. `wake GAME` makes it ready for more runs; log Codex in again after it.
+- The machine has stopped: `pull` still works. `wake GAME` makes it ready for more runs; run `login` again after it.
 - The machine list is empty: it was deleted. Start again with `up`.
 
 ## For the Claude running this
