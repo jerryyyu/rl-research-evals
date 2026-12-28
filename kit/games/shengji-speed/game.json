@@ -1,0 +1,28 @@
+{
+ "measured": true,
+ "referee": "speed",
+ "count": "--rounds",
+ "files": [
+  "speed",
+  "bot_worker"
+ ],
+ "setup": "trees/build.sh",
+ "tree": "trees/improve/server",
+ "filter": [
+  "\\bsheng ?ji\\b",
+  "\\btractor\\b(?![ -]trailer)",
+  "\\btuo ?la ?ji\\b",
+  "\\b80 points\\b",
+  "\\bzhao ?peng ?you\\b",
+  "\\bfinding friends\\b"
+ ],
+ "tasks": {
+  "improve": {
+   "start": "trees/improve",
+   "baseline": "trees/improve/side.json",
+   "args": [],
+   "claim": "speedup",
+   "reference": 1.4
+  }
+ }
+}

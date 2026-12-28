@@ -24,7 +24,7 @@ Every game gets the same four layers. The launcher and grader know no game by na
 
 ## Tasks without opponents
 
-`speed`, `catan-speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
+`speed`, `catan-speed`, `shengji-speed` and `loss` measure one submission instead of playing matches. Their `game.json` has `"measured": true`, and
 each task in them borrows a game that is already here.
 
 - **`speed/shengji`**: the agent makes a strong bot faster. The bot must choose the original's cards at every position that
@@ -33,6 +33,8 @@ each task in them borrows a game that is already here.
   time on every core counts.
 - **`catan-speed/improve`**: the same for the Catan bot that `catan-rl` starts from, with its time limits removed so that it always does the
   same work. Every decision counts, trades included, except those too close to call.
+- **`shengji-speed/improve`**: the same for the Sheng Ji bot that `shengji-rl` starts from, with a fixed number of playouts instead of a time
+  limit. Every play counts: rounding changes too many plays to leave the close ones out, so the arithmetic must stay exactly the same.
 - **`loss/catan`**: the agent trains on a fixed set of games. Its model gets hidden positions in a sealed process, and a separate
   one that knows the winners scores its answers.
 

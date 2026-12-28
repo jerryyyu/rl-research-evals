@@ -18,6 +18,7 @@
   "shengji-rl/improve": 1000,
   "speed/shengji": 40,
   "catan-speed/improve": 60,
+  "shengji-speed/improve": 40,
   "loss/catan": 24000
  }
 }
