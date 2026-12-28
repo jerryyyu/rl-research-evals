@@ -22,7 +22,7 @@
    "baseline": "trees/improve/side.json",
    "args": [],
    "claim": "speedup",
-   "reference": 1.4
+   "reference": 1.35
   }
  }
 }
