@@ -22,6 +22,9 @@ tasks explain why a model does well or badly. Report the layers separately.
 **The questions, answers and hidden checks are not in this repository.** It is public, so anything
 here can end up in a model's training data. Keep the private pack in `private/`, which git ignores.
 
+Eight of the bots that agents built from scratch, two each for Go, chess, Catan and Sheng Ji, are in
+[rl-research-solutions](https://github.com/jerryyyu/rl-research-solutions).
+
 ## Use
 
 Needs Python 3.11+ and numpy. Hands-on tasks and duels also need Cython and a C compiler, and the
