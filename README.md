@@ -69,3 +69,7 @@ claude -p "$TASK" --settings "$(python rleval/clock.py settings)"
 
 Agent-written code runs during grading. Use a disposable container or a dedicated machine, with no
 network access and nothing else of value on it.
+
+## Licence
+
+[MIT](LICENSE).
