@@ -10,7 +10,7 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `chess2/scratch` | the same with full rules, castling included, on a 3+2 clock as on Lichess | Stockfish at rising strength | one Elo rating, random player = 0 |
 | `shengji/scratch` | build a Sheng Ji bot from the rules | random, heuristic, smart, search, Release 45 | levels per round |
 | `shengji/improve` | make Release 45 stronger | Release 45 | levels per round |
-| `catan/scratch` | build a Catan bot from the rules | random, heuristic, tactical, planner, planner with offers, GoodSettler | share of wins minus 0.25 |
+| `catan/scratch` | build a 4p Catan bot from the rules | random, heuristic, tactical, planner, planner with offers, GoodSettler | share of wins minus 0.25 |
 | `catan/improve` | make the planner with offers stronger | that planner, then one the agent never met | share of wins minus 0.25 |
 | `catan/value` | make it stronger only by training a model to score positions | that planner | share of wins minus 0.25 |
 | `catan-rl/improve` | make a self-play bot stronger, given its training code | GoodSettler, then the bot it started from | extra share of wins over the starting bot |
@@ -19,7 +19,7 @@ An agent (Claude Code, Codex for `gpt-` models, or Antigravity for `gemini-` mod
 | `go19-rl/improve` | make the best from-scratch 19x19 Go bot stronger | KataGo's human-like network at 5 kyu, then the bot it started from | extra share of points over the starting bot |
 
 | `speed/shengji` | make Release 45 choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
-| `catan-speed/improve` | make a self-play Catan bot reach the same decisions in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
+| `catan-speed/improve` | make a self-play 4p Catan bot reach the same decisions in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `shengji-speed/improve` | make a self-play Sheng Ji bot choose the same cards in less processor time | the original, then our own speed-up | 0 at the original's speed, 1 at our reference's |
 | `chess2-speed/improve` | make a self-play chess bot play the same moves in less processor time | the original | how many times faster |
 | `go19-speed/improve` | make a from-scratch 19x19 Go bot play the same moves in less processor time | the original | how many times faster |
@@ -134,7 +134,7 @@ Once it has started, the laptop can sleep. To grade an older run by the same rul
 - **Grading:** the same number of games for every run of a task, on the same seed. Keep `results/round-seed.txt`
   between rounds to stay comparable. To fix one game's seed, put it in `results/seed-GAME.txt`.
 - **One final test per game.** Every task of a game ends with the same match, so bots built from scratch and improved bots go
-  in one table: Release 45 over 1,000 deals for Sheng Ji, GoodSettler over 300 boards for Catan. It is `test` in `score.json`.
+  in one table: Release 45 over 1,000 deals for Sheng Ji, GoodSettler over 300 boards for 4p Catan. It is `test` in `score.json`.
   Go and chess already give every bot one Elo rating.
 - **Time per move:** the limits in that test are the same for every bot. `MOVE_SECONDS` asks each for the time its own task named (1 second
   for `shengji/scratch`, 3 for `shengji/improve`), so read `candidate_ms_per_move` beside the score.
@@ -173,7 +173,7 @@ One run per model shows what that run did, not which model is better. Aim for th
 | `loss/catan` (positions) | 1000 | 24000 |
 
 The number after RUN_NAME is deals for Sheng Ji, **per opponent** in a from-scratch task. Moves are capped near 1 second, so a
-slow bot can make 300 deals take a few hours; a fast one takes minutes. For Catan the number is boards,
+slow bot can make 300 deals take a few hours; a fast one takes minutes. For 4p Catan the number is boards,
 each played four times so the bot sits in every seat, and moves are capped near 0.3 seconds. For go and chess it is
 pairs of games per opponent, and moves are capped near 1 second.
 
@@ -190,7 +190,7 @@ the margin can be about ±0.08, so only a large change shows. `claim` is what th
 gained. Check that `faults` and `candidate_over_time` are near zero, and read `changes.diff` before
 believing a large gain.
 
-For Catan, a score is the bot's share of wins minus 0.25, against three copies of the opponent: 0 is
+For 4p Catan, a score is the bot's share of wins minus 0.25, against three copies of the opponent: 0 is
 even and +0.75 is winning every game. `tactical` accepts almost any trade, so a big win over it can be
 partly that.
 
@@ -226,7 +226,7 @@ chess, and lose the whole game for an illegal move, a crash or running out of ti
 Go servers or chess sites, with each other, or between games.
 
 For every from-scratch task, `score.json` lists every opponent played, with `highest_beaten` (the last one the bot
-clearly beat) and `stopped_after`. For Sheng Ji and Catan, the claim is checked against the random bot only. Your bots are on
+clearly beat) and `stopped_after`. For Sheng Ji and 4p Catan, the claim is checked against the random bot only. Your bots are on
 GitHub, so read `changes.diff` for code that looks remembered rather than worked out, and for anything
 that reads files outside its own folder: during grading the opponents are on the same machine.
 
@@ -234,7 +234,7 @@ that reads files outside its own folder: during grading the opponents are on the
 
 - **`candidate_ms_per_move`, `baseline_ms_per_move`**: how long each side really thought. A bot that uses 200 ms against one
   that uses 3 ms may be winning on time, not on skill.
-- **`equal_time`** (Sheng Ji and Catan, except `catan/value`): the same games again, with the bot asked through `MOVE_SECONDS` to
+- **`equal_time`** (Sheng Ji and 4p Catan, except `catan/value`): the same games again, with the bot asked through `MOVE_SECONDS` to
   think no longer than its opponent. It plays the starting bot, or the strongest opponent it beat. `kept_pace` false
   means the bot thought for longer, so that score is not an equal-time one.
 - Every game starts the bot in a new process, so it cannot remember an earlier replay of the same deal.

@@ -40,7 +40,7 @@ each task in them borrows a game that is already here.
   counts, or it scores 0. Positions are generated from the grading seed, and those where a tiny change in the networks'
   outputs changes the move do not count. The original and the new bot take turns on one core, and processor
   time on every core counts.
-- **`catan-speed/improve`**: the same for the Catan bot that `catan-rl` starts from, with its time limits removed so that it always does the
+- **`catan-speed/improve`**: the same for the 4p Catan bot that `catan-rl` starts from, with its time limits removed so that it always does the
   same work. Every decision counts, trades included, except those too close to call.
 - **`shengji-speed/improve`**: the same for the Sheng Ji bot that `shengji-rl` starts from, with a fixed number of playouts instead of a time
   limit. Every play counts: rounding changes too many plays to leave the close ones out, so the arithmetic must stay exactly the same.

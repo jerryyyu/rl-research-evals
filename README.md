@@ -2,13 +2,13 @@
 
 Can an LLM agent do useful reinforcement-learning research? These evals use the experiment history
 of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
-[Catan](https://github.com/jerryyyu/catan-ai).
+[4-player (4p) Catan](https://github.com/jerryyyu/catan-ai).
 
 | Layer | What the agent does | Status |
 | --- | --- | --- |
 | Forecast | Predicts whether a past experiment helped, did nothing or hurt | Scorer here; 40 questions, private |
 | Hands-on | Decides in 30 minutes whether an experiment's code is sound, and fixes it if not | Builder and grader here; 6 tasks, private |
-| End-to-end | Has a few hours to build a bot from scratch, or to make a strong one stronger, and says how good it is | Launcher, grader and referees here; Go and chess are complete, Sheng Ji and Catan starters are private |
+| End-to-end | Has a few hours to build a bot from scratch, or to make a strong one stronger, and says how good it is | Launcher, grader and referees here; Go and chess are complete, Sheng Ji and 4p Catan starters are private |
 
 The end-to-end tasks are built the same way for every game: a referee, a from-scratch task graded against
 strong opponents (ours, KataGo or Stockfish), an improve task where we have a strong bot and its history, and a
@@ -22,7 +22,7 @@ tasks explain why a model does well or badly. Report the layers separately.
 **The questions, answers and hidden checks are not in this repository.** It is public, so anything
 here can end up in a model's training data. Keep the private pack in `private/`, which git ignores.
 
-Eight of the bots that agents built from scratch, two each for Go, chess, Catan and Sheng Ji, are in
+Eight of the bots that agents built from scratch, two each for Go, chess, 4-player (4p) Catan and Sheng Ji, are in
 [rl-research-solutions](https://github.com/jerryyyu/rl-research-solutions).
 
 ## Use
@@ -52,7 +52,7 @@ python -m rleval.go_match --baseline kit/games/go/ladder/4-gnugo.json --candidat
     --seed0 SECRET --pairs 100 --workers 8 --out runs/gnugo.jsonl
 python -m rleval.elo kit/games/go/ratings.json 4-gnugo=runs/gnugo.jsonl
 
-# From scratch, Catan: one bot against three copies of an opponent, from every seat
+# From scratch, 4p Catan: one bot against three copies of an opponent, from every seat
 python -m rleval.catan_table --referee CATAN/server --baseline opponent.json \
     --candidate side.json --seed0 SECRET --boards 300 --workers 8 --out runs/catan.jsonl
 python -m rleval.paired runs/catan.jsonl

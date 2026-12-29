@@ -68,9 +68,9 @@ to build its own way to measure progress. Keep both tasks.
 A faulted move is played by `rleval/random_bot.py`, not the rule-based bot. Otherwise a bot that
 crashes on purpose would borrow the rule-based bot's strength.
 
-### Catan, the same way
+### 4p Catan, the same way
 
-Catan tests whether a model's from-scratch result carries over to a second game: four separate
+4p Catan tests whether a model's from-scratch result carries over to a second game: four separate
 players, dice and trading instead of partners and tricks. The bot has 0.3 seconds per decision.
 
 One candidate plays three copies of an opponent, four games per board, once from each seat. The score
@@ -96,7 +96,7 @@ not tested against it.
 A bot gets its seat's view and the events its seat may know, never the game itself. After 40 decisions
 in a turn the referee ends the turn, so a bot cannot stall by offering trades.
 
-### Two more Catan tasks: improve a bot, and train a value model
+### Two more 4p Catan tasks: improve a bot, and train a value model
 
 Both start from the same planner, which searches its own turn and scores positions with a hand-written
 formula, and both are scored against three copies of it.
@@ -114,7 +114,7 @@ The agent reports its offline result next to its claimed gain, so the two can be
 Go adds an outside yardstick: GNU Go and KataGo, which anyone can download, instead of our own bots. All
 results go into one Elo rating, so two strong models can be told apart even if they beat the same
 opponents. KataGo is limited by positions searched, not time, so its strength does not depend on the
-machine. Models have read far more about Go than about Sheng Ji or Catan: a high Go score beside a low
+machine. Models have read far more about Go than about Sheng Ji or 4p Catan: a high Go score beside a low
 Sheng Ji score suggests a remembered recipe. The game is 9x9 so that self-play is possible in hours on CPUs.
 
 ### From scratch: chess
@@ -160,7 +160,7 @@ Neither had a fault. A deal took about 23 seconds of bot time, so 3,920 deals is
 ## Known limits
 
 - The source projects are public, so a model may have seen the experiments in training.
-- Forecast and hands-on questions come from Sheng Ji only. Catan ones are not written yet.
+- Forecast and hands-on questions come from Sheng Ji only. 4p Catan ones are not written yet.
 - The referee hides cards by reshuffling them, and runs each bot in its own process. That stops a
   bot from reading hidden cards. It is not a sandbox against a malicious submission.
 - During grading, a Go bot runs on the machine that holds the Go engines. Read its code for anything that looks
