@@ -4,7 +4,7 @@ Can an LLM agent do useful reinforcement-learning research? These evals use the 
 of two game-AI projects, [Sheng Ji](https://github.com/jerryyyu/shengji) and
 [4-player (4p) Catan](https://github.com/jerryyyu/catan-ai).
 
-Results: [the paper](https://playshengji.com/bench) and [every run with its log](https://playshengji.com/bench-results).
+Results: [the paper](https://playshengji.com/bench) and [the runs with their logs](https://playshengji.com/bench-results).
 
 | Layer | What the agent does | Status |
 | --- | --- | --- |
