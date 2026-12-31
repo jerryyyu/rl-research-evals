@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, TypeAlias, TypeGuard
 
@@ -62,12 +62,12 @@ def secrets(text: str) -> list[bytes]:
     return list(walk(json.loads(text)))
 
 
-def reclaim(path: Path, login: Path) -> None:
-    """Remove a lent login. The agent's program may have renewed it, so keep the newer one."""
+def reclaim(path: Path, login: Path, older: Callable[[str], bool] = lambda _: False) -> None:
+    """Remove a lent login. The agent's program may have renewed it, so keep it unless it is ``older`` than ours."""
     if path.is_file() and not path.is_symlink():
         try:
             text = path.read_text()
-            if fields(json.loads(text)) and secrets(text):
+            if fields(json.loads(text)) and secrets(text) and not older(text):
                 new = login.with_name(f"{login.name}.new")
                 new.touch(mode=0o600)
                 new.chmod(0o600)

@@ -201,9 +201,16 @@ def lend(home: Path, owned: Callable[[Path], object]) -> None:
 
 
 def take_back(home: Path) -> None:
+    """A team's agents each have a copy, and one that never renewed its own must not undo another's."""
     path = home / "home/.codex/auth.json"
     if not path.parent.is_symlink():
-        reclaim(path, LOGIN)
+        reclaim(path, LOGIN, older)
+
+
+def older(text: str) -> bool:
+    """Was this login renewed before the one we hold? Times are ISO 8601 in UTC, so they sort as text."""
+    mine, held = (fields(json.loads(t)).get("last_refresh") for t in (text, LOGIN.read_text()))
+    return isinstance(mine, str) and isinstance(held, str) and mine < held
 
 
 def last_words(log: Path) -> str:

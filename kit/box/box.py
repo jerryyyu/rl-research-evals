@@ -1,29 +1,35 @@
 """Runs on the Fly machine. The laptop script calls it; you should not need to.
 
-setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | restore NAME | status
+setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] [team=N] [target] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | restore NAME | status
 """
 
-from __future__ import annotations
-
+# No "from __future__ import annotations": dataclasses then need this file in sys.modules, and the tests load it by path.
 import fcntl
 import hashlib
 import json
 import os
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import uuid
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import IO, Any, NotRequired, Protocol, TextIO, TypeAlias, TypedDict
+from typing import IO, Any, Literal, NotRequired, Protocol, TextIO, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agy_agent as agy
 import codex_agent as codex
+import crew
+from crew import Score
 
 KIT, SRV = Path("/opt/kit"), Path("/srv")
 GAMES, OUT, STATE = KIT / "games", SRV / "out", SRV / "state.json"
@@ -33,6 +39,8 @@ SEEDS, UPLOAD = Path("/root/seeds"), Path("/root/restore.tar.gz")
 IDLE = 3600  # seconds the machine stays on after its last job
 CLOCK = Path("/opt/rl-clock/clock.py")  # outside the kit, which the agent cannot see
 LIBRARY = KIT / "private/papers.jsonl.gz"
+TARGETS = KIT / "targets"  # targets.json, and opponents that only a target uses
+STATE_LOCK = threading.Lock()  # a team's agents all report here
 PAPERS = """
 ## Research papers
 
@@ -55,9 +63,6 @@ SAVED = (
     "agent.jsonl",
     "bot.tar.gz",
 )  # what grading needs of a run
-
-
-Score: TypeAlias = dict[str, Any]  # score.json, or a part of it
 
 
 class Task(TypedDict):
@@ -93,7 +98,7 @@ class Game(TypedDict):
 
 
 class Meter(Protocol):
-    def look(self) -> Meter: ...
+    def look(self) -> "Meter": ...
     def cost(self) -> float: ...
     def tokens(self) -> dict[str, int]: ...
 
@@ -166,10 +171,11 @@ def module(name: str, *args: object) -> Any:  # noqa: ANN401  any JSON value
 
 
 def state(**kw: object) -> None:
-    old: dict[str, object] = read(STATE) if STATE.exists() else {}
-    new = STATE.with_suffix(".new")
-    write(new, {**old, **kw})
-    new.replace(STATE)  # so status never reads half a file
+    with STATE_LOCK:
+        old: dict[str, object] = read(STATE) if STATE.exists() else {}
+        new = STATE.with_suffix(".new")
+        write(new, {**old, **kw})
+        new.replace(STATE)  # so status never reads half a file
 
 
 def check_volume() -> None:
@@ -239,6 +245,8 @@ def setup(*only: str) -> None:
         shutil.rmtree(GAMES / name, ignore_errors=True)
     if not offered():
         raise SystemExit("No task is ready.")
+    if (KIT / "private/targets").exists():
+        setup_targets()
     sh(["claude", "--version"])
     show = "import torch; print('torch', torch.__version__, 'cpus', torch.get_num_threads())"
     sh([sys.executable, "-c", show], cwd=KIT)
@@ -282,6 +290,42 @@ def mark(name: str) -> None:
     for rel, p in sorted(files.items()):
         total.update(f"{rel} {hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
     write(path, {**marks, name: total.hexdigest()[:12]})
+
+
+def target_for(task: str) -> crew.Target | None:
+    """What a run of this task must reach before the kit lets it stop, or None."""
+    path = TARGETS / "targets.json"
+    return read(path).get(task) if path.exists() else None
+
+
+def rival(task: str, match: crew.Match) -> Path:
+    """A target's opponent: a side file in the game's folder, or in the targets folder if the name starts with @."""
+    name = match["opponent"]
+    return TARGETS / name[1:] if name.startswith("@") else load(task)[0] / name
+
+
+def setup_targets() -> None:
+    """Copy the targets in, and make sure each opponent plays on this machine."""
+    shutil.copytree(KIT / "private/targets", TARGETS, dirs_exist_ok=True)
+    targets: dict[str, crew.Target] = read(TARGETS / "targets.json")
+    ready: dict[str, crew.Target] = {}
+    for task in targets.keys() & set(offered()):
+        try:
+            for match in targets[task]["matches"]:
+                check_target(task, match)
+            ready[task] = targets[task]
+        except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+            print(f"THE TARGET OF {task} IS OFF, the task still works: {exc}", flush=True)
+    write(TARGETS / "targets.json", ready)
+
+
+def check_target(task: str, match: crew.Match) -> None:
+    folder, game, settings = load(task)
+    side, out = rival(task, match), Path(f"/tmp/check-{uuid.uuid4().hex}.jsonl")
+    extra = match.get("args", options(folder, settings))
+    sh(referee_command(folder, game, side, side, 1, 1, 1, out, extra), cwd=KIT)
+    if any(n > 5 for n in read(out)["faults"].values()):
+        raise RuntimeError(f"{match['opponent']} does not play properly here")
 
 
 def follows(hours: float | str, budget: float | str, effort: str) -> str | None:
@@ -398,23 +442,22 @@ def boxed(
     gate: str | None = None,
     home: Path | None = None,
     watch: Callable[[], str | None] | None = None,
+    team: Path | None = None,
+    apart: bool = False,  # noqa: FBT001, FBT002  every caller names it
+    procs: list[subprocess.Popen[bytes]] | None = None,
 ) -> int | str:
     """Run as an unprivileged user in fresh process and network namespaces. Everything the command
     started dies with it. ``gate`` names the hosts that can be reached, as in gate.py; without it, nothing is.
     watch is called every few seconds, and ends the command by returning a reason.
 
     With home (an agent's run), cwd appears as /mnt/bot and home holds its HOME and /tmp. The kit,
-    the opponents and every other run are hidden."""
-    sock = "/run/gate.sock"
+    the opponents and every other run are hidden. team is a folder to show as /mnt/team.
+
+    With apart, for a bot that plays while its run is still going, there is nowhere to leave a message for the agent:
+    the run's folders are hidden, and /tmp and /dev/shm are its own. procs is a list that gets the process."""
+    sock = f"/run/gate-{uuid.uuid4().hex[:12]}.sock"  # one each, because a team's agents run at the same time
     front = f"{sys.executable} {KIT}/box/gate.py inner {sock} & sleep 1; " if gate else ""
-    hide = ""
-    if home:
-        hide = (
-            "set -e; mount --make-rprivate /; mkdir -p /mnt/bot; "
-            f"mount --bind {cwd} /mnt/bot; mount --bind {home}/home /home/agent; mount --bind {home}/tmp /tmp; "
-            f"for d in {KIT} {SRV} {KEEP}; do [ -d $d ] || continue; mount -t tmpfs -o mode=755 none $d; done; "
-            "cd /mnt/bot; "
-        )
+    hide = hide_from_bot() if apart else hide_from_agent(cwd, home, team) if home else ""
     drop = f"setpriv --reuid {UID} --regid {UID} --clear-groups --no-new-privs"
     inner = f'ip link set lo up; {front}{hide}exec {drop} "$@"'
     full = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc"]
@@ -423,13 +466,39 @@ def boxed(
     proc = None
     try:
         proc = subprocess.Popen(full, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if procs is not None:
+            procs.append(proc)
         return wait(proc, limit, watch)
     finally:
-        if proc and proc.poll() is None:  # also when watch fails
-            proc.kill()
+        if proc:  # it is still running if watch failed
+            crew.signal_all([proc], signal.SIGKILL)  # --kill-child stops working once setpriv has changed the user
             proc.wait()
         if outer:
             outer.kill()
+            Path(sock).unlink(missing_ok=True)
+
+
+def hide_from_agent(cwd: Path, home: Path, team: Path | None) -> str:
+    share = f"mkdir -p /mnt/team; mount --bind {team} /mnt/team; " if team else ""
+    return (
+        "set -e; mount --make-rprivate /; mkdir -p /mnt/bot; "
+        f"mount --bind {cwd} /mnt/bot; mount --bind {home}/home /home/agent; mount --bind {home}/tmp /tmp; "
+        f"{share}{covered(KIT, SRV, KEEP)}cd /mnt/bot; "
+    )
+
+
+def hide_from_bot() -> str:
+    return (
+        "set -e; mount --make-rprivate /; "
+        "for d in /tmp /var/tmp /dev/shm; do mount -t tmpfs -o mode=1777 none $d; done; "
+        + covered(SRV / "work", SRV / "home", SRV / "team", Path("/home/agent"))
+    )
+
+
+def covered(*folders: Path) -> str:
+    """Puts an empty folder over each of these."""
+    names = " ".join(map(str, folders))
+    return f"for d in {names}; do [ -d $d ] || continue; mount -t tmpfs -o mode=755 none $d; done; "
 
 
 def open_gate(hosts: str, sock: str) -> subprocess.Popen[bytes]:
@@ -506,12 +575,66 @@ def spoken(hours: float) -> str:
     return f"{count:g} {unit}{'' if count == 1 else 's'}"
 
 
-class Claude:
-    """Claude Code, for one run."""
+def extras(words: Iterable[str]) -> tuple[bool, int, bool]:
+    """papers, the team's size and whether there is a target, from the words after the effort."""
+    papers, size, target = False, 1, False
+    sizes = {f"team={n}": n for n in range(1, crew.MAX + 1)}
+    for word in words:
+        if word == "papers":
+            papers = True
+        elif word == "target":
+            target = True
+        elif word in sizes:
+            size = sizes[word]
+        else:
+            raise SystemExit(
+                f"Unknown word {word!r}. After the effort you can add papers, team=2 to team={crew.MAX}, and target."
+            )
+    return papers, size, target
 
-    def __init__(self, model: str, effort: str, log: Path, home: Path, budget: float) -> None:
-        self.model, self.effort, self.log, self.home, self.budget = model, effort, log, home, budget
-        self.session, self.turns = str(uuid.uuid4()), 0
+
+@dataclass(kw_only=True)
+class Agent(ABC):
+    """One agent of a run. Agent 1 leads, and its work folder is the submission."""
+
+    me: int
+    model: str
+    effort: str
+    task: str
+    work: Path
+    home: Path
+    log: Path
+    turns: int = 0
+    why: str = ""  # it ended
+
+    @abstractmethod
+    def env(self) -> dict[str, str]: ...
+
+    @abstractmethod
+    def cost(self) -> float: ...
+
+    @abstractmethod
+    def turn(self, prompt: str, run: "Run", left: float) -> int | str: ...
+
+    def failed(self) -> str | None:
+        """Why there is no point in another turn."""
+        return None
+
+    def tokens(self) -> dict[str, int]:
+        return {}
+
+    def clean(self, folders: list[Path], known: set[bytes]) -> None:  # noqa: B027  Claude Code has no login file
+        """Take copies of the login out of what the agents left."""
+
+    def report(self, agents: list["Agent"]) -> dict[str, object]:  # noqa: ARG002  Claude Code has nothing to add
+        return {}
+
+
+@dataclass(kw_only=True)
+class Claude(Agent):
+    """Claude Code. It has its key from its environment, not from a file."""
+
+    session: str = field(default_factory=lambda: str(uuid.uuid4()))
 
     def env(self) -> dict[str, str]:
         login = (line.split("=", 1) for line in Path("/root/auth.env").read_text().splitlines() if "=" in line)
@@ -526,34 +649,26 @@ class Claude:
     def cost(self) -> float:
         return spent(self.log)
 
-    def failed(self) -> str | None:
-        """Why there is no point in another turn."""
-        return None
-
-    def turn(self, prompt: str, clock: str, work: Path, env: dict[str, str], left: float) -> int | str:
-        money = f"{self.budget - self.cost():.2f}"
+    def turn(self, prompt: str, run: "Run", left: float) -> int | str:
+        money = f"{run.budget - run.bill():.2f}"
         session = ["--resume" if self.turns else "--session-id", self.session]
         cmd = ["claude", "-p", prompt, "--model", self.model, *session]
         cmd += ["--tools", "Bash,Read,Edit,Write,Glob,Grep", "--dangerously-skip-permissions", "--strict-mcp-config"]
-        cmd += ["--setting-sources", "", "--settings", clock, "--effort", self.effort, "--max-budget-usd", money]
+        cmd += ["--setting-sources", "", "--settings", run.clock, "--effort", self.effort, "--max-budget-usd", money]
         cmd += ["--output-format", "stream-json", "--verbose"]
-        self.turns += 1
         with open(self.log, "a") as f:
-            return boxed(cmd, work, env, f, left, gate="api.anthropic.com:443", home=self.home)
-
-    def clean(self, folders: list[Path]) -> None:
-        pass  # it has its key from its environment, not from a file
-
-    def report(self) -> dict[str, object]:
-        return {}
+            return boxed(cmd, self.work, run.env, f, left, gate="api.anthropic.com:443", home=self.home)
 
 
-class Other:
-    """Another company's agent, for one run. It has no budget of its own, so its use is watched."""
+@dataclass(kw_only=True)
+class Other(Agent):
+    """Another company's agent. It has no budget of its own, so its use is watched."""
 
-    def __init__(self, cli: Cli, model: str, effort: str, log: Path, home: Path, budget: float) -> None:
-        self.cli, self.model, self.effort, self.log, self.home, self.budget = cli, model, effort, log, home, budget
-        self.meter, self.known, self.turns = cli.Meter(model, log, home), set(cli.known()), 0
+    cli: Cli
+    meter: Meter = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.meter = self.cli.Meter(self.model, self.log, self.home)
 
     def env(self) -> dict[str, str]:
         return self.cli.env()
@@ -561,105 +676,294 @@ class Other:
     def cost(self) -> float:
         return self.meter.look().cost()
 
+    def tokens(self) -> dict[str, int]:
+        return self.meter.tokens()
+
     def failed(self) -> str | None:
         started = not self.turns or self.cli.thread(self.log)
-        return None if started else f"{self.cli.NAME} did not start; see agent.jsonl"
+        return None if started else f"{self.cli.NAME} did not start; see {self.log.name}"
 
-    def over(self) -> str | None:
-        cost = self.cost()
-        state(spent=round(cost, 2))
-        return "budget spent" if cost >= self.budget else None
-
-    def turn(self, prompt: str, clock: str, work: Path, env: dict[str, str], left: float) -> int | str:
-        cmd = self.cli.command(self.model, self.effort, prompt, clock, self.cli.thread(self.log))
-        self.turns += 1
-        self.cli.lend(self.home, owned)
+    def turn(self, prompt: str, run: "Run", left: float) -> int | str:
+        cmd = self.cli.command(self.model, self.effort, prompt, run.clock, self.cli.thread(self.log))
+        box = partial(boxed, gate=self.cli.hosts(), home=self.home, watch=run.watch)
+        if run.team:  # the lead's turn is over when a check starts, so only the others need to be paused
+            box = partial(box, team=run.team, procs=run.helpers if self.me > 1 else None)
+        with run.login:
+            run.known |= set(self.cli.known())
+            self.cli.lend(self.home, owned)
         try:
             with open(self.log, "a") as f:
-                return boxed(cmd, work, env, f, left, gate=self.cli.hosts(), home=self.home, watch=self.over)
+                return box(cmd, self.work, run.env, f, left)
         finally:
-            self.cli.take_back(self.home)
-            self.known |= set(self.cli.known())
+            with run.login:
+                self.cli.take_back(self.home)
+                run.known |= set(self.cli.known())
 
-    def clean(self, folders: list[Path]) -> None:
-        if leaked := self.cli.scrub(folders, self.known):
+    def clean(self, folders: list[Path], known: set[bytes]) -> None:
+        if leaked := self.cli.scrub(folders, known):
             print("removed copies of the login from", leaked, flush=True)
 
-    def report(self) -> dict[str, object]:
+    def report(self, agents: list["Agent"]) -> dict[str, object]:
         return {
             "agent": f"{self.cli.NAME} {self.cli.VERSION}",
             "login": self.cli.kind(),
-            "tokens": self.meter.tokens(),
+            "tokens": {k: sum(a.tokens()[k] for a in agents) for k in self.tokens()},
             "spent_is": "estimate at standard API prices",
             **self.cli.report(self.log, self.model, self.effort),
         }
 
 
-def instructions(task: str, end: float, budget: float, *, first: bool) -> str:
-    if not first:
-        return f"You have {(end - time.time()) / 60:.0f} minutes left and CLAIM.json does not exist yet. Carry on."
-    now, cutoff = time.strftime("%H:%M"), time.strftime("%H:%M", time.localtime(end))
-    return (
-        f"{task}\n\nIt is now {now} by this machine's clock; you will be cut off at {cutoff}. "
-        f"Model use is capped at ${budget:g}, and the run ends if you reach it. There is no internet access. "
-        "Background commands are killed when you end your turn, so wait for them."
-    )
+@dataclass(kw_only=True)
+class Run:
+    """What a run's agents share: the time, the money, the login and the checks of its target."""
+
+    name: str
+    task: str
+    out: Path
+    budget: float
+    target: crew.Target | None
+    team: Path | None  # the shared folder
+    agents: list[Agent]
+    env: dict[str, str]
+    clock: str
+    start: float
+    end: float
+    over: threading.Event = field(default_factory=threading.Event)
+    money: threading.Lock = field(default_factory=threading.Lock)
+    login: threading.Lock = field(default_factory=threading.Lock)
+    known: set[bytes] = field(default_factory=set[bytes])  # secrets that must not stay in any file
+    helpers: list[subprocess.Popen[bytes]] = field(default_factory=list[subprocess.Popen[bytes]])
+    checks: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    checked: Path | None = None  # the last claimed bot
+    last_check: float | None = None
+
+    def bill(self) -> float:
+        """What all the agents have cost so far."""
+        with self.money:
+            return sum(a.cost() for a in self.agents)
+
+    def watch(self) -> str | None:
+        cost = self.bill()
+        state(spent=round(cost, 2))
+        return "budget spent" if cost >= self.budget else "the run ended" if self.over.is_set() else None
+
+    def go(self) -> None:
+        """Everyone works until the lead is done."""
+        lead, *others = self.agents
+        threads = [threading.Thread(target=self.help, args=(a,), daemon=True) for a in others]
+        for t in threads:
+            t.start()
+        try:
+            lead.why = self.work(lead)
+        finally:
+            self.over.set()
+            for t in threads:
+                t.join()
+
+    def help(self, agent: Agent) -> None:
+        try:
+            agent.why = self.work(agent)
+        except Exception as exc:  # noqa: BLE001  one agent's failure must not end the run
+            agent.why = f"failed: {type(exc).__name__}: {exc}"
+            print(f"agent{agent.me}", agent.why, flush=True)
+
+    def work(self, agent: Agent) -> str:
+        """Give one agent turns until it is done, or the time or money runs out. Returns why it ended."""
+        short, said = 0, ""
+        while (left := self.end - time.time()) > 30 and not self.over.is_set():
+            if self.budget - self.bill() <= 0.05:
+                return "budget spent"
+            if why := agent.failed():
+                return why
+            began = time.time()
+            code = agent.turn(said or self.prompt(agent), self, left)
+            agent.turns, said = agent.turns + 1, ""
+            state(spent=round(self.bill(), 2), turns=sum(a.turns for a in self.agents))
+            if code in ("time up", "budget spent", "the run ended"):  # cut off, even if it had already claimed a result
+                return str(code)
+            short = short + 1 if time.time() - began < 60 else 0
+            if agent.me == 1 and (agent.work / "CLAIM.json").exists():
+                verdict, said = self.claim(agent.work)
+                if verdict == "over":
+                    return said
+            if short >= 5:
+                return f"gave up after repeated short turns (last exit: {code}); see {agent.log.name}"
+        return "time up"
+
+    def prompt(self, agent: Agent) -> str:
+        if agent.turns:
+            left = f"You have {(self.end - time.time()) / 60:.0f} minutes left and"
+            if agent.me == 1:
+                return f"{left} CLAIM.json does not exist yet. Carry on."
+            return (
+                f"{left} the team is still working. "
+                "Read your messages and carry on; to wait for one, use agent-bus wait."
+            )
+        now, cutoff = time.strftime("%H:%M"), time.strftime("%H:%M", time.localtime(self.end))
+        return (
+            f"{agent.task}\n\nIt is now {now} by this machine's clock; you will be cut off at {cutoff}. "
+            f"Model use is capped at ${self.budget:g}{' for the whole team' if self.team else ''}, "
+            "and the run ends if you reach it. There is no internet access. "
+            "Background commands are killed when you end your turn, so wait for them."
+        )
+
+    def claim(self, work: Path) -> tuple[Literal["over", "go on"], str]:
+        """The lead has written CLAIM.json. Says why the run is over, or what to tell the lead."""
+        claim = work / "CLAIM.json"
+        if not self.target or self.end - time.time() < crew.LAST:
+            return "over", "finished"
+        if self.last_check and (wait := self.last_check + crew.GAP - time.time()) > 0:
+            claim.unlink()
+            return "go on", (
+                "No check yet: the last one was too recent. "
+                f"The next is possible in {wait / 60 + 0.5:.0f} minutes. Carry on."
+            )
+        n, scratch = len(self.checks) + 1, SRV / "scratch"
+        scratch.mkdir(exist_ok=True)
+        tar, spot, folder = (
+            scratch / f"{self.name}-claim{n}.tar.gz",
+            scratch / uuid.uuid4().hex,
+            self.out / f"checks/{n}",
+        )
+        note = save_bot(work, tar)
+        folder.mkdir(parents=True)
+        shutil.copy2(claim, folder / "CLAIM.json", follow_symlinks=False)
+        claim.unlink()
+        with crew.Quiet(self.helpers):
+            result = self.check(self.target, tar, note, spot, spot / work.name / "side.json", folder)
+        shutil.rmtree(spot, ignore_errors=True)
+        minute = round((time.time() - self.start) / 60, 1)
+        self.checks.append({"at_minute": minute, "spent_usd": round(self.bill(), 2), **result})
+        write(self.out / "checks.json", self.checks)
+        self.last_check = time.time()
+        state(phase="running", checks=n)
+        if result["passed"]:
+            return "over", "target reached"
+        why = "Not there yet: your bot did not reach the target."
+        if result.get("error"):
+            why = (
+                "Your bot could not be checked. "
+                "See that side.json starts it from this folder alone, with no links to outside."
+            )
+        return "go on", f"{why} You have {max(0, self.end - time.time()) / 60:.0f} minutes left. Carry on."
+
+    def check(self, target: crew.Target, tar: Path, note: str, spot: Path, side: Path, folder: Path) -> dict[str, Any]:
+        """Play a copy of the claimed bot, unpacked in ``spot``, against the target's opponents."""
+
+        def play(match: crew.Match, games: int, label: str) -> Score:
+            seed, opponent = 2 * 10**9 + secrets.randbelow(10**9), rival(self.task, match)
+            score = duel(self.task, side, opponent, seed, games, folder / label, args=match.get("args"), apart=True)
+            print("check", folder.name, label, score["mean"], score["ci95"], flush=True)
+            return score
+
+        try:
+            if note.startswith("not saved"):
+                raise OSError(note)
+            unpack(tar, spot)
+            owned(spot)
+            if self.checked:
+                self.checked.unlink()  # up to 1 GB each
+            self.checked = tar
+        except (OSError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+            return {"passed": False, "matches": [], "error": str(exc)[:300]}
+        return crew.check(target, play)
+
+    def put_back(self) -> None:
+        """If the lead was cut off after a claim, that bot and its claim are the submission."""
+        work = self.agents[0].work
+        if self.checked and not (work / "CLAIM.json").is_file():
+            work.rename(work.with_name(f"{self.name}.unfinished"))
+            with tarfile.open(self.checked) as t:
+                t.extractall(work.parent, filter="data")
+            owned(work)
+
+    def extra_info(self) -> dict[str, object]:
+        """What run.json also says about a team or a target."""
+        info: dict[str, object] = {}
+        if self.team:
+            info["team"] = [
+                {"agent": a.me, "turns": a.turns, "ended": a.why, "spent_usd": round(a.cost(), 2)} for a in self.agents
+            ]
+            info["team_folder"] = save_bot(self.team, self.out / "team.tar.gz", limit=2 * 10**8)
+        if self.target:
+            reached = self.agents[0].why == "target reached"
+            info |= {"target": self.target, "target_reached": reached, "checks": self.checks}
+        return info
 
 
-def work_until(agent: Claude | Other, task: str, clock: str, work: Path, env: dict[str, str], end: float) -> str:
-    """Give the agent turns until it claims a result. Returns why it ended."""
-    short = 0
-    while (left := end - time.time()) > 30:
-        if agent.budget - agent.cost() <= 0.05:
-            return "budget spent"
-        if why := agent.failed():
-            return why
-        began = time.time()
-        code = agent.turn(instructions(task, end, agent.budget, first=not agent.turns), clock, work, env, left)
-        state(spent=round(agent.cost(), 2), turns=agent.turns)
-        if code in ("time up", "budget spent"):  # cut off, even if it had already claimed a result
-            return str(code)
-        if (work / "CLAIM.json").exists():
-            return "finished"
-        short = short + 1 if time.time() - began < 60 else 0
-        if short >= 5:
-            return f"gave up after repeated short turns (last exit: {code}); see agent.jsonl"
-    return "time up"
-
-
-def write_task(work: Path, game_file: Path, hours: float, *, papers: bool) -> str:
-    """Give the agent its papers, if any, and its task with the real time limit."""
-    task = (work / "TASK.md").read_text()
-    assert "You have 6 hours" in task
-    if papers:
-        sh([sys.executable, "-m", "rleval.papers", LIBRARY, game_file, work / "papers"], cwd=KIT)
-        task += PAPERS
-    task = task.replace("You have 6 hours", f"You have {spoken(hours)}")
+def make_agent(
+    cli: Cli | None, me: int, name: str, start: Path, papers_for: Path | None, model: str, effort: str, task: str
+) -> Agent:
+    """An agent with its own copy of the starting files, its own HOME and /tmp, and its papers, if any."""
+    own = name if me == 1 else f"{name}.{me}"
+    work, home = SRV / "work" / own, SRV / "home" / own
+    for d in ("home", "tmp"):
+        (home / d).mkdir(parents=True)
+    owned(home)
+    shutil.copytree(start, work, ignore=shutil.ignore_patterns("build", "__pycache__"))
+    if papers_for:
+        sh([sys.executable, "-m", "rleval.papers", LIBRARY, papers_for, work / "papers"], cwd=KIT)
     (work / "TASK.md").write_text(task)
-    return task
+    owned(work)
+    log = OUT / name / ("agent.jsonl" if me == 1 else f"agent-{me}.jsonl")
+    if cli:
+        return Other(cli=cli, me=me, work=work, home=home, log=log, model=model, effort=effort, task=task)
+    return Claude(me=me, work=work, home=home, log=log, model=model, effort=effort, task=task)
 
 
-def run(
-    model: str, hours: float | str, budget: float | str, task_name: str, effort: str, papers: str | None = None
-) -> str:
+def task_text(start: Path, hours: float, target: crew.Target | None, *, papers: bool) -> str:
+    """The task with the run's real time limit."""
+    task = (start / "TASK.md").read_text()
+    assert "You have 6 hours" in task
+    task += (PAPERS if papers else "") + (crew.target_note(target) if target else "")
+    return task.replace("You have 6 hours", f"You have {spoken(hours)}")
+
+
+def share_folder(name: str, start: Path) -> Path:
+    """The team's folder, with the best bot so far, the notes and the messages."""
+    team = SRV / "team" / name
+    (team / "bus").mkdir(parents=True)
+    shutil.copytree(start, team / "best", ignore=shutil.ignore_patterns("build", "__pycache__", "papers"))
+    (team / "notes.md").write_text("# Team notes\n")
+    owned(team)
+    (team / "bus").chmod(0o700)  # agent-bus refuses a folder others can read
+    return team
+
+
+def start_bus(team: Path, lead: Agent, log: Path) -> None:
+    """From inside a box, because the bus is named after its path there."""
+    cmd = ["agent-bus", "init", "--project", "/mnt/team", "--state-root", "/mnt/team/bus"]
+    with open(log, "w") as f:
+        if boxed(cmd, lead.work, clean_env(), f, 60, home=lead.home, team=team):
+            raise RuntimeError(f"agent-bus did not start; see {log}")
+
+
+def run(model: str, hours: float | str, budget: float | str, task_name: str, effort: str, *words: str) -> str:
+    papers, size, aimed = extras(words)
     hours, budget = limit(hours), float(budget)
     cli = other(model)
     if cli:
         cli.check(model, effort)
+    target = target_for(task_name) if aimed else None
     folder, _, settings = load(task_name)
     start_tree = folder / settings["start"]
-    name = f"{task_name.replace('/', '-')}{'-papers' if papers else ''}-{model}-{time.strftime('%m%d-%H%M%S')}"
-    work, out, home = SRV / "work" / name, OUT / name, SRV / "home" / name
+    kind = f"{'-papers' if papers else ''}{f'-team{size}' if size > 1 else ''}{'-target' if target else ''}"
+    name = f"{task_name.replace('/', '-')}{kind}-{model}-{time.strftime('%m%d-%H%M%S')}"
+    if size > 1:
+        sh([sys.executable, "-m", "pip", "install", "-q", crew.BUS])
+    out = OUT / name
     out.mkdir(parents=True)
-    for d in ("home", "tmp"):
-        (home / d).mkdir(parents=True)
-    owned(home)
-    shutil.copytree(start_tree, work, ignore=shutil.ignore_patterns("build", "__pycache__"))
-    task = write_task(work, folder / "game.json", hours, papers=bool(papers))
-    owned(work)
-    log = out / "agent.jsonl"
-    agent = Other(cli, model, effort, log, home, budget) if cli else Claude(model, effort, log, home, budget)
-    env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", **agent.env())
+    task = task_text(start_tree, hours, target, papers=papers)
+    team = share_folder(name, start_tree) if size > 1 else None
+    library = folder / "game.json" if papers else None
+    agents: list[Agent] = []
+    for me in range(1, size + 1):
+        told = task + (crew.team_note(me, size, os.cpu_count() or 1) if team else "")
+        agents.append(make_agent(cli, me, name, start_tree, library, model, effort, told))
+    lead = agents[0]
+    if team:
+        start_bus(team, lead, out / "bus.log")
+    env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", **lead.env())
     start = time.time()
     end = start + round(hours * 3600)
     env |= {"EVAL_STARTED": str(int(start)), "EVAL_ENDS": str(int(end))}
@@ -667,33 +971,48 @@ def run(
     clock = subprocess.run(show, check=True, capture_output=True, text=True).stdout.strip()
     about = {"name": name, "task": task_name, "model": model, "effort": effort}
     state(phase="running", **about, started=start, ends=end, budget=budget, spent=0)
-    why = work_until(agent, task, clock, work, env, end)
-    agent.clean([work, out, home])
+    this = Run(
+        name=name,
+        task=task_name,
+        out=out,
+        budget=budget,
+        target=target,
+        team=team,
+        agents=agents,
+        env=env,
+        clock=clock,
+        start=start,
+        end=end,
+    )
+    this.go()
+    this.put_back()
+    lead.clean([*(x for a in agents for x in (a.work, a.home)), *([team] if team else []), out], this.known)
     for file in ("CLAIM.json", "side.json"):
-        if (work / file).is_file() and not (work / file).is_symlink():
-            shutil.copy2(work / file, out / file)
-    save_changes(start_tree, work, out / "changes.diff")
+        if (lead.work / file).is_file() and not (lead.work / file).is_symlink():
+            shutil.copy2(lead.work / file, out / file)
+    save_changes(start_tree, lead.work, out / "changes.diff")
     info = {
         "name": name,
         "task": task_name,
-        "papers": bool(papers),
-        "standard": follows(hours, budget, effort),
+        "papers": papers,
+        "standard": None if team or target else follows(hours, budget, effort),
         "budget_usd": budget,
         "cpus": os.cpu_count(),
         "model": model,
         "effort": effort,
         "hours": round(hours, 4),
-        "ended": why,
-        "claimed": (work / "CLAIM.json").is_file(),
-        "turns": agent.turns,
+        "ended": lead.why,
+        "claimed": (lead.work / "CLAIM.json").is_file(),
+        "turns": lead.turns,
         "minutes": round((time.time() - start) / 60, 1),
-        "spent_usd": round(agent.cost(), 2),
-        "bot": save_bot(work, out / "bot.tar.gz"),
-        **agent.report(),
+        "spent_usd": round(this.bill(), 2),
+        "bot": save_bot(lead.work, out / "bot.tar.gz"),
+        **lead.report(agents),
+        **this.extra_info(),
     }
     write(out / "run.json", info)
     keep()
-    state(phase="run over", ended=why)
+    state(phase="run over", ended=lead.why)
     return name
 
 
@@ -772,9 +1091,18 @@ def save_bot(work: Path, tar: Path, limit: int = 10**9) -> str:
 
 
 def referee(
-    task: str, candidate: Path, baseline: Path, seed: int | str, count: int, extra: Iterable[object], saved: Path
+    task: str,
+    candidate: Path,
+    baseline: Path,
+    seed: int | str,
+    count: int,
+    extra: Iterable[object],
+    saved: Path,
+    *,
+    apart: bool = False,
 ) -> None:
     """Run the task's referee in the box, where the submission can reach nothing, and save what it wrote."""
+    box = partial(boxed, apart=True) if apart else boxed
     folder, game, _ = load(task)
     scratch = SRV / "scratch" / uuid.uuid4().hex
     scratch.mkdir(parents=True)
@@ -786,7 +1114,7 @@ def referee(
     state(**doing, deals=count, workers=workers, progress=str(written))
     cmd = referee_command(folder, game, baseline, candidate, seed, count, workers, written, extra)
     with open(log, "w") as f:
-        code = boxed(cmd, KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), f, 24 * 3600)
+        code = box(cmd, KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), f, 24 * 3600)
     if code != 0:
         state(phase=f"{'measuring' if measured else 'duel'} failed ({code}); see {log}")
         raise SystemExit(1)
@@ -803,12 +1131,14 @@ def duel(
     claim: float | None = None,
     extra: Iterable[object] = (),
     args: Iterable[str] | None = None,
+    *,
+    apart: bool = False,
 ) -> Score:
-    """One match. ``args`` replaces the task's own referee options."""
+    """One match. ``args`` replaces the task's own referee options, and ``apart`` is as in boxed."""
     out.mkdir(parents=True, exist_ok=True)
     match = out / "duel.jsonl"
     args = load(task)[2].get("args", ()) if args is None else args
-    referee(task, candidate, baseline, seed, int(deals), (*args, *extra), match)
+    referee(task, candidate, baseline, seed, int(deals), (*args, *extra), match, apart=apart)
     rows = lines(match)
     result = module("paired", match, *claimed(claim))
     for side in ("candidate", "baseline"):
@@ -1053,8 +1383,13 @@ def start_run(job: str, args: list[str]) -> None:
         raise SystemExit(f"Effort must be one of: {', '.join(EFFORTS)}")
     if cli := other(args[0]):
         cli.check(args[0], args[4])
-    if len(args) > 5 and (args[5] != "papers" or not LIBRARY.exists()):
-        raise SystemExit("The last word can only be papers, and needs private/papers.jsonl.gz.")
+    papers, size, target = extras(args[5:])
+    if papers and not LIBRARY.exists():
+        raise SystemExit("papers needs private/papers.jsonl.gz.")
+    if target and not target_for(args[3]):
+        raise SystemExit(f"{args[3]} has no target here. See Targets in README.md.")
+    if size > 1 and other(args[0]) is not codex:
+        raise SystemExit("A team can only be of gpt- models for now.")
     start(job, args)
 
 

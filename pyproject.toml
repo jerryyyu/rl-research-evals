@@ -35,7 +35,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"kit/box/{agy_agent,box}.py" = ["E501"]  # a checksum, a pattern and the usage text
+"kit/box/{agy_agent,box,crew}.py" = ["E501"]  # a checksum, a pattern, the usage text and what a team is told
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
