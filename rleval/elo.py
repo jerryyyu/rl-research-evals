@@ -6,6 +6,7 @@ ratings.json maps each opponent to its rating. A match file is go_match's: "game
 candidate's points in one pair, and pairs are the unit of resampling. A rating further than 400 beyond
 the opponents cannot be measured, so it stops there and "limit" says so.
 """
+
 from __future__ import annotations
 
 import json
@@ -29,22 +30,29 @@ def rating(results: dict[float, list[float]]) -> float:
     return (a + b) / 2
 
 
-def summarize(matches: dict[float, list[list[float]]], reps: int = 1000, seed: int = 1) -> dict:
+def flat(matches: dict[float, list[list[float]]]) -> dict[float, list[float]]:
+    return {o: [x for pair in pairs for x in pair] for o, pairs in matches.items()}
+
+
+def summarize(matches: dict[float, list[list[float]]], reps: int = 1000, seed: int = 1) -> dict[str, object]:
     rng = random.Random(seed)
-    flat = lambda m: {o: [x for pair in pairs for x in pair] for o, pairs in m.items()}
     value = rating(flat(matches))
     draws = sorted(rating(flat({o: rng.choices(p, k=len(p)) for o, p in matches.items()})) for _ in range(reps))
-    low, high = min(matches) - 400, max(matches) + 400
-    return {"elo": round(value), "ci95": [round(draws[int(reps * .025)]), round(draws[int(reps * .975)])],
-            "limit": "above the top opponent" if value > high - 1 else "below the bottom opponent" if value < low + 1 else None}
+    limit = None
+    if value > max(matches) + 399:
+        limit = "above the top opponent"
+    elif value < min(matches) - 399:
+        limit = "below the bottom opponent"
+    ci95 = [round(draws[int(reps * 0.025)]), round(draws[int(reps * 0.975)])]
+    return {"elo": round(value), "ci95": ci95, "limit": limit}
 
 
 def main() -> None:
     known = json.loads(Path(sys.argv[1]).read_text())
-    matches = {}
+    matches: dict[float, list[list[float]]] = {}
     for arg in sys.argv[2:]:
         name, path = arg.split("=", 1)
-        matches[float(known[name])] = [json.loads(line)["games"] for line in open(path)]
+        matches[float(known[name])] = [json.loads(line)["games"] for line in Path(path).read_text().splitlines()]
     print(json.dumps(summarize(matches), indent=1))
 
 

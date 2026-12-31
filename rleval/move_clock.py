@@ -5,20 +5,35 @@ holds is a fault, and the clock is then empty, not in debt. Only the referee's w
 the bot. A bot that crashes does not get a fresh clock.
 """
 
+from __future__ import annotations
 
-class MoveClock:
-    BANK, STEP, TIMED = 0.0, 0.0, ()
+from typing import TYPE_CHECKING, Any, ClassVar
+
+if TYPE_CHECKING:
+    from rleval.duel import BotProcess
+
+    Bots = BotProcess[Any]
+else:
+    Bots = object
+
+
+class MoveClock(Bots):
+    """Goes before a duel.BotProcess among a class's bases."""
+
+    BANK: ClassVar[float]
+    STEP: ClassVar[float]
+    TIMED: ClassVar[tuple[str, ...]]
     clock, deciding = 0.0, False
 
-    def ask(self, kind: str, seat: int | None = None, **data):
+    def ask(self, kind: str, **data: object) -> tuple[bool, Any]:
         if kind not in self.TIMED:
             if kind == "new" and not self.deciding:  # a crashed bot is sent "new" again within its decision
                 self.clock = self.BANK
-            return super().ask(kind, seat, **data)
+            return super().ask(kind, **data)
         self.clock += self.STEP
         self.deciding = True
         try:
-            answered, answer = super().ask(kind, seat, **data)
+            answered, answer = super().ask(kind, **data)
         finally:
             self.deciding = False
         self.clock -= self.seconds[kind][-1]

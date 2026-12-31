@@ -10,6 +10,7 @@ The headline is mean log loss and its gain over a base-rate forecaster. The base
 question is computed from the OTHER families, so the baseline never sees the question's own
 answer. Intervals resample whole families, because related experiments are not independent.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -17,25 +18,47 @@ import json
 import math
 from collections import Counter
 from pathlib import Path
+from typing import Any, NotRequired, TypeAlias, TypedDict, TypeVar
 
 import numpy as np
+from numpy.typing import NDArray
 
 CLASSES = ("positive", "null", "negative")
 FLOOR = 0.01  # a forecast of zero is scored as 1%, after renormalising
 
 
-def outcome(answer: dict) -> str:
+Floats: TypeAlias = NDArray[np.float64]
+
+
+class Answer(TypedDict):
+    id: str
+    family: str
+    point: float
+    lo: float
+    hi: float
+
+
+class Prediction(TypedDict):
+    id: str
+    p: dict[str, float]
+    point: NotRequired[float | None]
+
+
+Entry = TypeVar("Entry", Answer, Prediction)
+
+
+def outcome(answer: Answer) -> str:
     if answer["lo"] > 0:
         return "positive"
     return "negative" if answer["hi"] < 0 else "null"
 
 
-def read_jsonl(path: str | Path) -> list[dict]:
+def read_jsonl(path: str | Path) -> list[Any]:
     return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
 
 
-def _index(rows: list[dict], what: str) -> dict[str, dict]:
-    out: dict[str, dict] = {}
+def _index(rows: list[Entry], what: str) -> dict[str, Entry]:
+    out: dict[str, Entry] = {}
     for row in rows:
         if row["id"] in out:
             raise ValueError(f"duplicate {what} id {row['id']!r}")
@@ -43,7 +66,7 @@ def _index(rows: list[dict], what: str) -> dict[str, dict]:
     return out
 
 
-def probabilities(prediction: dict) -> np.ndarray:
+def probabilities(prediction: Prediction) -> Floats:
     given = prediction["p"]
     if set(given) != set(CLASSES):
         raise ValueError(f"{prediction['id']}: p needs exactly {CLASSES}")
@@ -54,13 +77,13 @@ def probabilities(prediction: dict) -> np.ndarray:
     return p / p.sum()
 
 
-def base_rate(answers: list[dict], family: str) -> np.ndarray:
+def base_rate(answers: list[Answer], family: str) -> Floats:
     counts = Counter(outcome(a) for a in answers if a["family"] != family)
     p = np.array([counts[c] + 1.0 for c in CLASSES])
     return p / p.sum()
 
 
-def _family_interval(values: np.ndarray, families: list[str], reps: int, seed: int) -> list[float]:
+def _family_interval(values: Floats, families: list[str], reps: int, seed: int) -> list[float]:
     names = sorted(set(families))
     sums = np.array([values[[f == n for f in families]].sum() for n in names])
     sizes = np.array([families.count(n) for n in names])
@@ -69,38 +92,45 @@ def _family_interval(values: np.ndarray, families: list[str], reps: int, seed: i
     return [float(x) for x in np.percentile(means, [2.5, 97.5])]
 
 
-def score(answers: list[dict], predictions: list[dict], *, reps: int = 10_000, seed: int = 1) -> dict:
+def score(
+    answers: list[Answer], predictions: list[Prediction], *, reps: int = 10_000, seed: int = 1
+) -> dict[str, object]:
     truth, given = _index(answers, "answer"), _index(predictions, "prediction")
     unknown = sorted(set(given) - set(truth))
     if unknown:
         raise ValueError(f"predictions for unknown questions: {unknown}")
-    loss, base, brier, hits, errors, rows = [], [], [], [], [], []
+    loss, base, brier, errors = list[float](), list[float](), list[float](), list[float]()
+    hits, missing = list[bool](), list[bool]()
     for qid, answer in truth.items():
         k = CLASSES.index(outcome(answer))
-        prior = base_rate(answers, answer["family"])
-        missing = qid not in given
+        guess = given.get(qid)
         # A skipped question gets the worst score, so skipping hard ones never helps.
         worst = np.where(np.arange(3) == (k + 1) % 3, 1.0, FLOOR)
-        p = worst / worst.sum() if missing else probabilities(given[qid])
+        p = probabilities(guess) if guess else worst / worst.sum()
         loss.append(-math.log(p[k]))
-        base.append(-math.log(prior[k]))
+        base.append(-math.log(base_rate(answers, answer["family"])[k]))
         brier.append(float(((p - np.eye(3)[k]) ** 2).sum()))
         hits.append(int(p.argmax()) == k)
-        point = None if missing else given[qid].get("point")
-        if point is not None:
+        missing.append(guess is None)
+        if guess and (point := guess.get("point")) is not None:
             errors.append(abs(float(point) - answer["point"]))
-        rows.append({"id": qid, "outcome": CLASSES[k], "log_loss": loss[-1], "missing": missing})
     gain = np.array(base) - np.array(loss)
     families = [a["family"] for a in truth.values()]
     return {
-        "questions": len(truth), "families": len(set(families)),
-        "missing": sum(r["missing"] for r in rows),
-        "log_loss": float(np.mean(loss)), "base_rate_log_loss": float(np.mean(base)),
+        "questions": len(truth),
+        "families": len(set(families)),
+        "missing": sum(missing),
+        "log_loss": float(np.mean(loss)),
+        "base_rate_log_loss": float(np.mean(base)),
         "gain_over_base_rate": float(gain.mean()),
         "gain_95": _family_interval(gain, families, reps, seed),
-        "brier": float(np.mean(brier)), "accuracy": float(np.mean(hits)),
+        "brier": float(np.mean(brier)),
+        "accuracy": float(np.mean(hits)),
         "point_mae": float(np.mean(errors)) if errors else None,
-        "rows": rows,
+        "rows": [
+            {"id": qid, "outcome": outcome(answer), "log_loss": lost, "missing": skipped}
+            for (qid, answer), lost, skipped in zip(truth.items(), loss, missing, strict=True)
+        ],
     }
 
 

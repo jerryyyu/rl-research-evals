@@ -14,3 +14,39 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["rleval"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = [
+    "examples",
+    "tests",
+    "kit/games",       # opponents and starting files: agents and graders get them byte for byte
+    "rleval/go9.py",   # agents get the rules as a file of their own, and
+    "rleval/go19.py",  # a test checks that the two differ only in size
+]
+
+[tool.ruff.lint]
+select = ["F", "E", "B", "BLE", "C4", "C90", "ANN", "ARG", "FBT", "PERF", "PL", "RET", "RUF", "SIM", "UP"]
+ignore = [
+    "PLR2004",  # chess rules, scoring brackets and percentiles read best as numbers
+    "PLR0913",  # a match has many settings, and callers outside this repository pass them by position
+    "PLR0917",  # as above
+    "PLW1510",  # exit codes are read where they matter
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 135  # --help prints the module docstrings: the formatter leaves them, and so do we
+
+[tool.ruff.lint.pylint]
+max-branches = 10
+max-nested-blocks = 3
+
+[tool.pyright]
+include = ["rleval", "kit/box", "kit/add-opponent.py"]
+typeCheckingMode = "strict"
+extraPaths = ["rleval", "kit/box"]
+exclude = ["rleval/go9.py", "rleval/go19.py"]  # typings/go9.pyi describes them
+reportPrivateUsage = false  # the clocked referees extend _init of the ones they are built on, as other repositories do

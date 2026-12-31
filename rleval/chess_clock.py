@@ -5,8 +5,10 @@
 
 The options, games and score are rleval.chess_match's, and so is its limit for one move. The clock is rleval.move_clock's.
 """
+
+from functools import partial
+
 from rleval import chess_match
-from rleval.chess_match import _init as match_init
 from rleval.move_clock import MoveClock
 
 
@@ -14,16 +16,7 @@ class ClockSide(MoveClock, chess_match.ChessSide):
     BANK, STEP, TIMED = 3.0, 1.0, ("choose",)
 
 
-def _init(baseline: dict, candidate: dict) -> None:
-    match_init(baseline, candidate)
-    chess_match._SIDES["candidate"] = ClockSide(candidate, limit=chess_match.LIMIT, fresh=True)
-
-
-def main() -> None:
-    from rleval import chess_clock  # not __main__, so that worker processes can find _init by name
-    chess_match._init = chess_clock._init
-    chess_match.main()
-
+_init = partial(chess_match._init, side=ClockSide)
 
 if __name__ == "__main__":
-    main()
+    chess_match.main(_init)

@@ -8,6 +8,7 @@ the environment Claude Code was started with, which commands run by the agent ca
 the time and gives no advice, so every model gets the same information. Standard library only: copy
 this file anywhere the agent can read but not write.
 """
+
 from __future__ import annotations
 
 import json
@@ -25,15 +26,16 @@ def message(started: float, ends: float, now: float) -> str:
     return f"Time check: {left} of {total} minutes left; cutoff at {time.strftime('%H:%M', time.localtime(ends))}."
 
 
-def settings(python: str = sys.executable, script: str | Path = __file__) -> dict:
+def settings(python: str = sys.executable, script: str | Path = __file__) -> dict[str, object]:
     command = shlex.join([str(python), "-I", str(Path(script).resolve()), "hook"])
     hook = [{"hooks": [{"type": "command", "command": command, "timeout": 10}]}]
-    return {"hooks": {event: hook for event in EVENTS}}
+    return {"hooks": dict.fromkeys(EVENTS, hook)}
 
 
-def hook(event: dict, now: float | None = None) -> dict:
-    text = message(float(os.environ["EVAL_STARTED"]), float(os.environ["EVAL_ENDS"]),
-                   time.time() if now is None else now)
+def hook(event: dict[str, str], now: float | None = None) -> dict[str, object]:
+    text = message(
+        float(os.environ["EVAL_STARTED"]), float(os.environ["EVAL_ENDS"]), time.time() if now is None else now
+    )
     return {"hookSpecificOutput": {"hookEventName": event["hook_event_name"], "additionalContext": text}}
 
 
