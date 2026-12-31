@@ -6,6 +6,7 @@
 BOT.tar.gz is the file a run saves. NAME starts with its place in the order, weakest first. Only the source
 folder that side.json names is kept. Everything goes to private/, which git ignores.
 """
+
 import json
 import re
 import shutil
@@ -17,7 +18,7 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 
 
-def main():
+def main() -> None:
     if len(sys.argv) != 4:
         raise SystemExit(__doc__)
     game, bot, name = sys.argv[1:]
@@ -30,8 +31,8 @@ def main():
         raise SystemExit(f"{game} opponents need a measured rating, so they can't be added this way.")
     if (private / f"ladder/{name}.json").exists():
         raise SystemExit(f"{name} exists already.")
-    with tempfile.TemporaryDirectory(dir=private) as tmp:
-        tmp = Path(tmp)
+    with tempfile.TemporaryDirectory(dir=private) as folder:
+        tmp = Path(folder)
         with tarfile.open(bot) as t:
             t.extractall(tmp / "bot", filter="data")
         found = sorted((tmp / "bot").glob("side.json")) + sorted((tmp / "bot").glob("*/side.json"))

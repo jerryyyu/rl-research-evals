@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "chess==2.1.0"]
+dev = ["pytest>=8", "chess==2.1.0", "ruff>=0.14", "pyright>=1.1.400"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -33,6 +33,9 @@ ignore = [
     "PLR0917",  # as above
     "PLW1510",  # exit codes are read where they matter
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"kit/box/{agy_agent,box}.py" = ["E501"]  # a checksum, a pattern and the usage text
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
