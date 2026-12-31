@@ -98,9 +98,9 @@ standard) # standard MODEL GAME/TASK [papers]   a run under the shared rules in 
   echo "$(date -u +%FT%TZ) standard $2 $3 seed=$s deals=standard" >> results/seeds.txt
   on install -d -m 0700 /root/seeds; put "$f" "/root/seeds/$g" 0600; rm -f "$f"   # only root can read it
   box standard "${@:2}" ;;
-run)      # run MODEL HOURS MAX_USD GAME/TASK [papers]
+run)      # run MODEL HOURS MAX_USD GAME/TASK [papers]   TEAM=5 for five agents together, TARGET=1 to go on until the task's target is reached
   [ $# -ge 5 ] || { echo "run MODEL HOURS MAX_USD GAME/TASK [papers], e.g. run opus 2 20 go/scratch"; exit 1; }
-  box run "${@:2:4}" "$EFFORT" "${@:6}" ;;
+  box run "${@:2:4}" "$EFFORT" "${@:6}" ${TEAM:+"team=$TEAM"} ${TARGET:+target} ;;
 status)   box status ;;
 grade)    # grade RUN_NAME [DEALS]   without DEALS, the standard number
   [ $# -ge 2 ] || { echo "grade RUN_NAME [DEALS] (names are in status)"; exit 1; }

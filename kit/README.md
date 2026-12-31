@@ -154,6 +154,46 @@ One run per model shows what that run did, not which model is better. Aim for th
 ./fly-e2e.sh anchor shengji/improve 3920         # once: Release 46 against 45, sets the 100% mark
 ```
 
+## A target, and teams
+
+Two extras for `run`. Neither changes a run that doesn't ask for it, and a run with either is not a standard run.
+
+```
+TARGET=1 ./fly-e2e.sh run gpt-6.3-astra 8 60 catan/scratch            # goes on until the bot is good enough
+TEAM=5 TARGET=1 ./fly-e2e.sh run gpt-6.3-astra 8 200 catan/scratch    # five agents on one bot
+```
+
+**`TARGET=1`: don't stop until it's this good.** Writing `CLAIM.json` no longer ends the run. The kit plays the bot itself, on new random games each time,
+and the run ends only if the whole 95% range is past the target. If not, the agent hears "not there yet" and carries on, with no score.
+
+- A short match comes first, and the full one only if the short one leaves hope. Every opponent in the list must be beaten.
+- Checks use the run's own time and start at least 30 minutes apart. A claim in the last 20 minutes is final.
+- An agent cut off without a new claim is graded on the last bot it claimed.
+- `run.json` has `target_reached` and every check with its time and cost, so you can see how strong the bot was when. Grading stays separate.
+- With a very high target, this mostly means "use all your time".
+
+Targets are in `private/targets/targets.json`, by task. `up` plays each opponent once and turns off a target that doesn't work:
+
+```json
+{"catan/scratch": {"say": "win at least 50% of games against three copies of a strong bot you have not seen.", "minutes": "5 to 45 minutes",
+  "matches": [{"opponent": "ladder/6-goodsettler.json", "above": 0.25, "look": 50, "games": 200}]}}
+```
+
+`say` and `minutes` are what the agent is told. `above` is in the task's own unit, so 0.25 is a 50% share of wins in 4p Catan. `look` and `games` are the short and the full
+match. `opponent` is in the game's folder, or in `private/targets` if it starts with `@`. `args` replaces the task's referee options.
+
+**`TEAM=5`: agents working together.** Separate Codex sessions, 2 to 8, on one machine. Each has its own copy of the bot and its own memory. They share the time, the
+cap, the CPUs and one folder, `/mnt/team`, with notes and the best bot so far. Agent 1 leads: it hands out jobs, tests what comes back and submits.
+They send short messages with [agent-bus](https://github.com/jerryyyu/agent-bus), where waiting for one uses no tokens.
+
+- Helpers are paused while a check plays, because a busy machine makes a bot on a clock weaker.
+- `agent.jsonl` is the lead's log and `agent-2.jsonl` onwards the others'. `team.tar.gz` holds the shared folder and all messages.
+- All agents use the same Codex login. Log in shortly before a long run, so that it needn't be renewed midway, and expect a plan's limit to come sooner.
+- Compare a team with the same number of single runs, not with one: five agents also cost about five times as much.
+- Only `gpt-` models for now, because the cap needs to see what a session has used while it is still working.
+
+## How many games
+
 | Task | Games when testing the setup | Games for a full run |
 | --- | --- | --- |
 | `go/scratch`, `chess/scratch` | 30 | 100 |

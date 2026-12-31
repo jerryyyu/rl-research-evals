@@ -1,13 +1,15 @@
 """Runs on the Fly machine. The laptop script calls it; you should not need to.
 
-setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | restore NAME | status
+setup | standard MODEL GAME/TASK [papers] | run MODEL HOURS BUDGET GAME/TASK EFFORT [papers] [team=N] [target] | grade NAME SEED DEALS|standard | anchor GAME/TASK SEED DEALS | restore NAME | status
 """
-import fcntl, hashlib, json, os, shutil, subprocess, sys, tarfile, time, uuid
+import fcntl, hashlib, json, os, secrets, shutil, signal, subprocess, sys, tarfile, threading, time, uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agy_agent as agy  # noqa: E402
 import codex_agent as codex  # noqa: E402
+import crew  # noqa: E402
 
 KIT, SRV = Path("/opt/kit"), Path("/srv")
 GAMES, OUT, STATE = KIT / "games", SRV / "out", SRV / "state.json"
@@ -17,6 +19,8 @@ SEEDS, UPLOAD = Path("/root/seeds"), Path("/root/restore.tar.gz")
 IDLE = 3600  # seconds the machine stays on after its last job
 CLOCK = Path("/opt/rl-clock/clock.py")  # outside the kit, which the agent cannot see
 LIBRARY = KIT / "private/papers.jsonl.gz"
+TARGETS = KIT / "targets"  # targets.json, and opponents that only a target uses
+STATE_LOCK = threading.Lock()  # a team's agents all report here
 PAPERS = """
 ## Research papers
 
@@ -55,11 +59,12 @@ def sh(cmd, **kw):
 
 
 def state(**kw):
-    old = json.loads(STATE.read_text()) if STATE.exists() else {}
-    old.update(kw)
-    new = STATE.with_suffix(".new")
-    new.write_text(json.dumps(old, indent=1))
-    new.replace(STATE)  # so status never reads half a file
+    with STATE_LOCK:
+        old = json.loads(STATE.read_text()) if STATE.exists() else {}
+        old.update(kw)
+        new = STATE.with_suffix(".new")
+        new.write_text(json.dumps(old, indent=1))
+        new.replace(STATE)  # so status never reads half a file
 
 
 def check_volume():
@@ -138,6 +143,8 @@ def setup(*only):
             shutil.rmtree(GAMES / name, ignore_errors=True)
     if not offered():
         raise SystemExit("No task is ready.")
+    if (KIT / "private/targets").exists():
+        setup_targets()
     sh(["claude", "--version"])
     sh([sys.executable, "-c", "import torch; print('torch', torch.__version__, 'cpus', torch.get_num_threads())"],
        cwd=KIT)
@@ -158,6 +165,38 @@ def mark(name):
     for rel, p in sorted(files.items()):
         total.update(f"{rel} {hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
     path.write_text(json.dumps({**marks, name: total.hexdigest()[:12]}, indent=1))
+
+
+def target_for(task):
+    """What a run of this task must reach before the kit lets it stop, or None."""
+    path = TARGETS / "targets.json"
+    return json.loads(path.read_text()).get(task) if path.exists() else None
+
+
+def rival(task, match):
+    """A target's opponent: a side file in the game's folder, or in the targets folder if the name starts with @."""
+    name = match["opponent"]
+    return TARGETS / name[1:] if name.startswith("@") else load(task)[0] / name
+
+
+def setup_targets():
+    """Copy the targets in, and make sure each opponent plays on this machine."""
+    shutil.copytree(KIT / "private/targets", TARGETS, dirs_exist_ok=True)
+    ready = {}
+    for task, target in json.loads((TARGETS / "targets.json").read_text()).items():
+        if task not in offered():
+            continue
+        folder, game, settings = load(task)
+        try:
+            for match in target["matches"]:
+                side, out = rival(task, match), Path(f"/tmp/check-{uuid.uuid4().hex}.jsonl")
+                sh(referee_command(folder, game, side, side, 1, 1, 1, out, match.get("args", options(folder, settings))), cwd=KIT)
+                if any(n > 5 for n in json.loads(out.read_text())["faults"].values()):
+                    raise RuntimeError(f"{match['opponent']} does not play properly here")
+            ready[task] = target
+        except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+            print(f"THE TARGET OF {task} IS OFF, the task still works: {exc}", flush=True)
+    (TARGETS / "targets.json").write_text(json.dumps(ready, indent=1))
 
 
 def follows(hours, budget, effort):
@@ -232,18 +271,25 @@ def referee_command(folder, game, baseline, candidate, seed, count, workers, out
                           "--seed0", seed, game["count"], count, "--workers", workers, "--out", out, *extra]))
 
 
-def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
+def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None, team=None, apart=False, procs=None):
     """Run as an unprivileged user in fresh process and network namespaces. Everything the command
     started dies with it. With gate, the model API is reachable; without it, nothing is. A gate given as text names
     the hosts to allow, as in gate.py. watch is called every few seconds, and ends the command by returning a reason.
 
     With home (an agent's run), cwd appears as /mnt/bot and home holds its HOME and /tmp. The kit,
-    the opponents and every other run are hidden."""
-    sock = "/run/gate.sock"
+    the opponents and every other run are hidden. team is a folder to show as /mnt/team.
+
+    With apart, for a bot that plays while its run is still going, there is nowhere to leave a message for the agent:
+    the run's folders are hidden, and /tmp and /dev/shm are its own. procs is a list that gets the process."""
+    sock = f"/run/gate-{uuid.uuid4().hex[:12]}.sock"  # one each, because a team's agents run at the same time
     front = f"{sys.executable} {KIT}/box/gate.py inner {sock} & sleep 1; " if gate else ""
     hide = ("set -e; mount --make-rprivate /; mkdir -p /mnt/bot; "
             f"mount --bind {cwd} /mnt/bot; mount --bind {home}/home /home/agent; mount --bind {home}/tmp /tmp; "
+            f"{f'mkdir -p /mnt/team; mount --bind {team} /mnt/team; ' if team else ''}"
             f"for d in {KIT} {SRV} {KEEP}; do [ -d $d ] || continue; mount -t tmpfs -o mode=755 none $d; done; cd /mnt/bot; ") if home else ""
+    if apart:
+        hide = ("set -e; mount --make-rprivate /; for d in /tmp /var/tmp /dev/shm; do mount -t tmpfs -o mode=1777 none $d; done; "
+                f"for d in {SRV}/work {SRV}/home {SRV}/team /home/agent; do [ -d $d ] || continue; mount -t tmpfs -o mode=755 none $d; done; ")
     inner = f'ip link set lo up; {front}{hide}exec setpriv --reuid {UID} --regid {UID} --clear-groups --no-new-privs "$@"'
     full = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc",
             "bash", "-c", inner, "x", *map(str, cmd)]
@@ -256,6 +302,8 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
             time.sleep(1)
         proc = subprocess.Popen(full, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                 stdout=log, stderr=subprocess.STDOUT)
+        if procs is not None:
+            procs.append(proc)
         end = time.monotonic() + limit
         while True:
             left = end - time.monotonic()
@@ -267,10 +315,15 @@ def boxed(cmd, cwd, env, log, limit, gate=False, home=None, watch=None):
                     return reason
     finally:
         if proc and proc.poll() is None:  # also when watch fails
-            proc.kill()
+            for pid in crew.family(proc.pid):  # --kill-child stops working once setpriv has changed the user
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             proc.wait()
         if outer:
             outer.kill()
+            Path(sock).unlink(missing_ok=True)
 
 
 def clean_env(**extra):
@@ -308,30 +361,73 @@ def spoken(hours):
     return f"{count:g} {unit}{'' if count == 1 else 's'}"
 
 
-def run(model, hours, budget, task_name, effort, papers=None):
+def extras(words):
+    """papers, the team's size and whether there is a target, from the words after the effort."""
+    papers, size, target = False, 1, False
+    for word in words:
+        if word == "papers":
+            papers = True
+        elif word == "target":
+            target = True
+        elif word.startswith("team=") and word[5:].isdigit() and 1 <= int(word[5:]) <= crew.MAX:
+            size = int(word[5:])
+        else:
+            raise SystemExit(f"Unknown word {word!r}. After the effort you can add papers, team=2 to team={crew.MAX}, and target.")
+    return papers, size, target
+
+
+def run(model, hours, budget, task_name, effort, *words):
+    papers, size, target = extras(words)
     hours = limit(hours)
     cli = other(model)
     if cli:
         cli.check(model, effort)
+    target = target_for(task_name) if target else None
     folder, _, settings = load(task_name)
     start_tree = folder / settings["start"]
-    name = f"{task_name.replace('/', '-')}{'-papers' if papers else ''}-{model}-{time.strftime('%m%d-%H%M%S')}"
+    kind = f"{'-papers' if papers else ''}{f'-team{size}' if size > 1 else ''}{'-target' if target else ''}"
+    name = f"{task_name.replace('/', '-')}{kind}-{model}-{time.strftime('%m%d-%H%M%S')}"
     seconds, budget = round(hours * 3600), float(budget)
-    work, out = SRV / "work" / name, OUT / name
+    if size > 1:
+        sh([sys.executable, "-m", "pip", "install", "-q", crew.BUS])
+    out = OUT / name
     out.mkdir(parents=True)
-    home = SRV / "home" / name
-    for d in ("home", "tmp"):
-        (home / d).mkdir(parents=True)
-    owned(home)
-    shutil.copytree(start_tree, work, ignore=shutil.ignore_patterns("build", "__pycache__"))
-    task = (work / "TASK.md").read_text()
+    task = (start_tree / "TASK.md").read_text()
     assert "You have 6 hours" in task
     if papers:
-        sh([sys.executable, "-m", "rleval.papers", LIBRARY, folder / "game.json", work / "papers"], cwd=KIT)
         task += PAPERS
+    if target:
+        task += crew.target_note(target)
     task = task.replace("You have 6 hours", f"You have {spoken(hours)}")
-    (work / "TASK.md").write_text(task)
-    owned(work)
+    team = SRV / "team" / name if size > 1 else None
+    if team:
+        (team / "bus").mkdir(parents=True)
+        shutil.copytree(start_tree, team / "best", ignore=shutil.ignore_patterns("build", "__pycache__", "papers"))
+        (team / "notes.md").write_text("# Team notes\n")
+        owned(team)
+        (team / "bus").chmod(0o700)  # agent-bus refuses a folder others can read
+    agents = []
+    for me in range(1, size + 1):  # agent 1 leads, and its folder is the submission
+        tail = "" if me == 1 else f".{me}"
+        a = SimpleNamespace(me=me, work=SRV / "work" / f"{name}{tail}", home=SRV / "home" / f"{name}{tail}", turn=0, short=0,
+                            log=out / ("agent.jsonl" if me == 1 else f"agent-{me}.jsonl"), sid=str(uuid.uuid4()), why="time up")
+        for d in ("home", "tmp"):
+            (a.home / d).mkdir(parents=True)
+        owned(a.home)
+        shutil.copytree(start_tree, a.work, ignore=shutil.ignore_patterns("build", "__pycache__"))
+        if papers:
+            sh([sys.executable, "-m", "rleval.papers", LIBRARY, folder / "game.json", a.work / "papers"], cwd=KIT)
+        a.task = task + (crew.team_note(me, size, os.cpu_count()) if team else "")
+        (a.work / "TASK.md").write_text(a.task)
+        owned(a.work)
+        a.meter = cli.Meter(model, a.log, a.home) if cli else None
+        agents.append(a)
+    lead = agents[0]
+    work = lead.work
+    if team:  # from inside a box, because the bus is named after its path there
+        with open(out / "bus.log", "w") as f:
+            if boxed(["agent-bus", "init", "--project", "/mnt/team", "--state-root", "/mnt/team/bus"], work, clean_env(), f, 60, home=lead.home, team=team):
+                raise RuntimeError(f"agent-bus did not start; see {f.name}")
     auth = {} if cli else dict(l.split("=", 1) for l in Path("/root/auth.env").read_text().splitlines() if "=" in l)
     env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", DISABLE_AUTOUPDATER="1",
                     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", BASH_DEFAULT_TIMEOUT_MS="600000",
@@ -340,70 +436,152 @@ def run(model, hours, budget, task_name, effort, papers=None):
         env = clean_env(HTTPS_PROXY="http://127.0.0.1:8118", **cli.env())
         known = set(cli.known())
     start = time.time()
-    end, sid, log, turn = start + seconds, str(uuid.uuid4()), out / "agent.jsonl", 0
+    end = start + seconds
     env.update(EVAL_STARTED=str(int(start)), EVAL_ENDS=str(int(end)))
     clock = subprocess.run([sys.executable, str(CLOCK), "settings"], check=True, capture_output=True, text=True).stdout.strip()
     state(phase="running", name=name, task=task_name, model=model, effort=effort, started=start, ends=end, budget=budget, spent=0)
-    why = "time up"
-    short = 0
-    meter = cli.Meter(model, log, home) if cli else None
+    checks, checked, last_check = [], None, None
+    over_now, procs, money_lock, login_lock = threading.Event(), [], threading.Lock(), threading.Lock()
 
     def bill():
+        """What all the agents have cost so far."""
         if cli:
-            return meter.look().cost()
-        return spent(log) if log.exists() else 0
+            with money_lock:
+                return sum(a.meter.look().cost() for a in agents)
+        return spent(lead.log) if lead.log.exists() else 0
 
     def over():
         cost = bill()
         state(spent=round(cost, 2))
-        return "budget spent" if cost >= budget else None
+        return "budget spent" if cost >= budget else "the run ended" if over_now.is_set() else None
 
-    while (left := end - time.time()) > 30:
-        money = budget - bill()
-        if money <= 0.05:
-            why = "budget spent"
-            break
-        prompt = (f"{task}\n\n"
-                  f"It is now {time.strftime('%H:%M')} by this machine's clock; you will be cut off at "
-                  f"{time.strftime('%H:%M', time.localtime(end))}. Model use is capped at ${budget:g}, and the run ends if you reach it. "
-                  "There is no internet access. Background "
-                  "commands are killed when you end your turn, so wait for them.") if turn == 0 else (
-                  f"You have {left / 60:.0f} minutes left and CLAIM.json does not exist yet. Carry on.")
-        began = time.time()
-        if cli:
-            thread = cli.thread(log)
-            if turn and not thread:
-                why = f"{cli.NAME} did not start; see agent.jsonl"
-                break
-            cli.lend(home, owned)
-            if cli is agy:
-                agy.certify()
+    def claimed(a):
+        """The lead has written CLAIM.json. Returns why the run is over, or None and what to tell the lead."""
+        nonlocal checked, last_check
+        left = end - time.time()
+        if not target or left < crew.LAST:
+            return "finished", None
+        if last_check and (wait := last_check + crew.GAP - time.time()) > 0:
+            (work / "CLAIM.json").unlink()
+            return None, f"No check yet: the last one was too recent. The next is possible in {wait / 60 + .5:.0f} minutes. Carry on."
+        n = len(checks) + 1
+        (SRV / "scratch").mkdir(exist_ok=True)
+        note = save_bot(work, tar := SRV / "scratch" / f"{name}-claim{n}.tar.gz")
+        spot, folder_ = SRV / "scratch" / uuid.uuid4().hex, out / "checks" / str(n)
+        folder_.mkdir(parents=True)
+        shutil.copy2(work / "CLAIM.json", folder_ / "CLAIM.json", follow_symlinks=False)
+        (work / "CLAIM.json").unlink()
+
+        def play(match, games, label):
+            score = duel(task_name, spot / work.name / "side.json", rival(task_name, match), 2 * 10**9 + secrets.randbelow(10**9),
+                         games, folder_ / label, args=match.get("args"), apart=True)
+            print("check", n, label, score["mean"], score["ci95"], flush=True)
+            return score
+        with crew.Quiet(procs):
             try:
-                with open(log, "a") as f:
-                    code = boxed(cli.command(model, effort, prompt, clock, thread), work, env, f, left, gate=cli.hosts(),
-                                 home=home, watch=over)
-            finally:
-                cli.take_back(home)
-                known |= set(cli.known())
-        else:
-            with open(log, "a") as f:
-                code = boxed(["claude", "-p", prompt, "--model", model, *(["--resume", sid] if turn else ["--session-id", sid]),
-                              "--tools", "Bash,Read,Edit,Write,Glob,Grep", "--dangerously-skip-permissions",
-                              "--strict-mcp-config", "--setting-sources", "", "--settings", clock, "--effort", effort, "--max-budget-usd", f"{money:.2f}",
-                              "--output-format", "stream-json", "--verbose"], work, env, f, left, gate=True, home=home)
-        turn += 1
-        state(spent=round(bill(), 2), turns=turn)
-        if code in ("time up", "budget spent"):  # cut off, even if it had already claimed a result
-            why = code
-            break
-        if (work / "CLAIM.json").exists():
-            why = "finished"
-            break
-        short = short + 1 if time.time() - began < 60 else 0
-        if short >= 5:
-            why = f"gave up after repeated short turns (last exit: {code}); see agent.jsonl"
-            break
-    if cli and (leaked := cli.scrub([work, out, home], known)):
+                if note.startswith("not saved"):
+                    raise OSError(note)
+                unpack(tar, spot)
+                owned(spot)
+                if checked:
+                    checked.unlink()  # up to 1 GB each
+                checked = tar
+            except (OSError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+                result = {"passed": False, "matches": [], "error": str(exc)[:300]}
+            else:
+                result = crew.check(target, play)
+        shutil.rmtree(spot, ignore_errors=True)
+        checks.append({"at_minute": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), **result})
+        (out / "checks.json").write_text(json.dumps(checks, indent=1))
+        last_check = time.time()
+        state(phase="running", checks=n)
+        if result["passed"]:
+            return "target reached", None
+        said = "Your bot could not be checked. See that side.json starts it from this folder alone, with no links to outside." if result.get("error") else "Not there yet: your bot did not reach the target."
+        return None, f"{said} You have {max(0, end - time.time()) / 60:.0f} minutes left. Carry on."
+
+    def work_on(a):
+        """Keep one agent going until it is done, or the time or money runs out."""
+        said = None
+        while (left := end - time.time()) > 30 and not over_now.is_set():
+            money = budget - bill()
+            if money <= 0.05:
+                a.why = "budget spent"
+                break
+            nudge = ("CLAIM.json does not exist yet. Carry on." if a.me == 1 else
+                     "the team is still working. Read your messages and carry on; to wait for one, use agent-bus wait.")
+            prompt = (f"{a.task}\n\n"
+                      f"It is now {time.strftime('%H:%M')} by this machine's clock; you will be cut off at "
+                      f"{time.strftime('%H:%M', time.localtime(end))}. Model use is capped at ${budget:g}{' for the whole team' if team else ''}, and the run ends if you reach it. "
+                      "There is no internet access. Background "
+                      "commands are killed when you end your turn, so wait for them.") if a.turn == 0 else (
+                      said or f"You have {left / 60:.0f} minutes left and {nudge}")
+            said, began = None, time.time()
+            more = {"team": team} if team else {}
+            if team:
+                more["procs"] = procs if a.me > 1 else None  # the lead's turn is over when a check starts
+            if cli:
+                thread = cli.thread(a.log)
+                if a.turn and not thread:
+                    a.why = f"{cli.NAME} did not start; see {a.log.name}"
+                    break
+                with login_lock:
+                    cli.lend(a.home, owned)
+                if cli is agy:
+                    agy.certify()
+                try:
+                    with open(a.log, "a") as f:
+                        code = boxed(cli.command(model, effort, prompt, clock, thread), a.work, env, f, left, gate=cli.hosts(),
+                                     home=a.home, watch=over, **more)
+                finally:
+                    with login_lock:
+                        cli.take_back(a.home)
+                        known.update(cli.known())
+            else:
+                with open(a.log, "a") as f:
+                    code = boxed(["claude", "-p", prompt, "--model", model, *(["--resume", a.sid] if a.turn else ["--session-id", a.sid]),
+                                  "--tools", "Bash,Read,Edit,Write,Glob,Grep", "--dangerously-skip-permissions",
+                                  "--strict-mcp-config", "--setting-sources", "", "--settings", clock, "--effort", effort, "--max-budget-usd", f"{money:.2f}",
+                                  "--output-format", "stream-json", "--verbose"], a.work, env, f, left, gate=True, home=a.home)
+            a.turn += 1
+            state(spent=round(bill(), 2), turns=sum(x.turn for x in agents))
+            if code in ("time up", "budget spent", "the run ended"):  # cut off, even if it had already claimed a result
+                a.why = code
+                break
+            took = time.time() - began
+            if a.me == 1 and (work / "CLAIM.json").exists():
+                why, said = claimed(a)
+                if why:
+                    a.why = why
+                    break
+            a.short = a.short + 1 if took < 60 else 0
+            if a.short >= 5:
+                a.why = f"gave up after repeated short turns (last exit: {code}); see {a.log.name}"
+                break
+
+    def helper(a):
+        try:
+            work_on(a)
+        except Exception as exc:  # one agent's failure must not end the run
+            a.why = f"failed: {type(exc).__name__}: {exc}"
+            print(f"agent{a.me}", a.why, flush=True)
+
+    threads = [threading.Thread(target=helper, args=(a,), daemon=True) for a in agents[1:]]
+    for t in threads:
+        t.start()
+    try:
+        work_on(lead)
+    finally:
+        over_now.set()
+        for t in threads:
+            t.join()
+    why = lead.why
+    if checked and not (work / "CLAIM.json").is_file():  # cut off after a claim: that bot and its claim are the submission
+        work.rename(work.with_name(f"{name}.unfinished"))
+        with tarfile.open(checked) as t:
+            t.extractall(work.parent, filter="data")
+        owned(work)
+    if cli and (leaked := cli.scrub([*(x for a in agents for x in (a.work, a.home)), *([team] if team else []), out], known)):
         print("removed copies of the login from", leaked, flush=True)
     for file in ("CLAIM.json", "side.json"):
         if (work / file).is_file() and not (work / file).is_symlink():
@@ -411,14 +589,20 @@ def run(model, hours, budget, task_name, effort, papers=None):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": bool(papers), "standard": follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": turn,
+    info = {"name": name, "task": task_name, "papers": papers, "standard": None if team or target else follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": lead.turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     if cli:
-        info |= {"agent": f"{cli.NAME} {cli.VERSION}", "login": cli.kind(), "tokens": meter.tokens(),
+        used = [a.meter.tokens() for a in agents]
+        info |= {"agent": f"{cli.NAME} {cli.VERSION}", "login": cli.kind(), "tokens": {k: sum(u[k] for u in used) for k in used[0]},
                  "spent_is": "estimate at standard API prices"}
-    if cli is agy and (found := agy.outside(log)):
+    if team:
+        info["team"] = [{"agent": a.me, "turns": a.turn, "ended": a.why, "spent_usd": round(a.meter.cost(), 2)} for a in agents]
+        info["team_folder"] = save_bot(team, out / "team.tar.gz", limit=2 * 10**8)
+    if target:
+        info |= {"target": target, "target_reached": why == "target reached", "checks": checks}
+    if cli is agy and (found := agy.outside(lead.log)):
         info["forbidden_tools_used"] = found
-    if cli is agy and (seen := agy.models(log)):
+    if cli is agy and (seen := agy.models(lead.log)):
         info["models_seen"] = seen
         if any(m not in (model, f"{model}-{effort}") for m in seen):
             info["model_changed"] = True
@@ -496,8 +680,8 @@ def save_bot(work, tar, limit=10**9):
         return f"not saved: {exc}"
 
 
-def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=(), args=None):
-    """One match. ``args`` replaces the task's own referee options."""
+def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=(), args=None, **box):
+    """One match. ``args`` replaces the task's own referee options, and ``box`` goes to boxed."""
     folder, game, settings = load(task)
     out.mkdir(parents=True, exist_ok=True)
     scratch = SRV / "scratch" / uuid.uuid4().hex
@@ -507,7 +691,7 @@ def duel(task, candidate, baseline, seed, deals, out, claim=None, extra=(), args
     state(phase="playing", opponent=Path(baseline).stem, deals=int(deals), workers=workers, progress=str(scratch / "duel.jsonl"))
     with open(out / "duel.log", "w") as log:
         code = boxed(referee_command(folder, game, baseline, candidate, seed, deals, workers, scratch / "duel.jsonl", (*(settings.get("args", ()) if args is None else args), *extra)),
-                     KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600)
+                     KIT, clean_env(PYTHONDONTWRITEBYTECODE="1"), log, 24 * 3600, **box)
     if code != 0:
         state(phase=f"duel failed ({code}); see {out}/duel.log")
         raise SystemExit(1)
@@ -769,8 +953,14 @@ def main():
             raise SystemExit(f"Effort must be one of: {', '.join(EFFORTS)}")
         if cmd == "run" and (cli := other(args[0])):
             cli.check(args[0], args[4])
-        if len(args) > 5 and (args[5] != "papers" or not LIBRARY.exists()):
-            raise SystemExit("The last word can only be papers, and needs private/papers.jsonl.gz.")
+        if cmd == "run":
+            papers, size, target = extras(args[5:])
+            if papers and not LIBRARY.exists():
+                raise SystemExit("papers needs private/papers.jsonl.gz.")
+            if target and not target_for(task):
+                raise SystemExit(f"{task} has no target here. See Targets in README.md.")
+            if size > 1 and other(args[0]) is not codex:
+                raise SystemExit("A team can only be of gpt- models for now.")
     with open(SRV / "lock", "w") as lock:  # one job at a time: load changes move timing
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

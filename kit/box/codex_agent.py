@@ -179,14 +179,15 @@ def lend(home, owned):
 
 
 def take_back(home):
-    """Remove the login from the run's home. Codex may have renewed it, so keep the newer one."""
+    """Remove the login from the run's home. Codex may have renewed it, so keep the newer one. A team's agents each have a
+    copy, and one that never renewed its own must not undo another's."""
     path = Path(home) / "home/.codex/auth.json"
     if path.parent.is_symlink():
         return
     if path.is_file() and not path.is_symlink():
         try:
             text = path.read_text()
-            if isinstance(json.loads(text), dict) and secrets(text):
+            if isinstance(json.loads(text), dict) and secrets(text) and not older(text):
                 new = LOGIN.with_name("auth.new")
                 new.touch(mode=0o600)
                 new.write_text(text)
@@ -194,6 +195,12 @@ def take_back(home):
         except ValueError:
             pass
     path.unlink(missing_ok=True)
+
+
+def older(text):
+    """Was this login renewed before the one we hold? Times are ISO 8601 in UTC, so they sort as text."""
+    mine, held = (json.loads(t).get("last_refresh") for t in (text, LOGIN.read_text()))
+    return isinstance(mine, str) and isinstance(held, str) and mine < held
 
 
 def secrets(text):
