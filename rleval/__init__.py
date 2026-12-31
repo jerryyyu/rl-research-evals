@@ -33,6 +33,8 @@ def serve(player_of: Callable[[MakeBot], object]) -> None:
     print(json.dumps({"ready": True}), file=out, flush=True)
     while head := stdin.read(4):
         request = pickle.loads(stdin.read(struct.unpack("<I", head)[0]))
+        if request.get("seat", ...) is None:  # other callers name a seat even where none is meant
+            del request["seat"]
         try:
             answer = {"ok": True, **getattr(player, request.pop("kind"))(**request)}
         except Exception as exc:  # noqa: BLE001  a submission may raise anything: the referee counts a fault and plays on

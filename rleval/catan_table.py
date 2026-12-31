@@ -134,13 +134,13 @@ def play_board(seed: int) -> Row:
     return {"deal": seed, "gain": gain, "winners": winners, **tally(_SIDES)}
 
 
-def main(init: Callable[..., None] = _init) -> None:
+def main(init: Callable[..., None] | None = None) -> None:
     ap = match_options(__doc__, "boards", tree=True, baseline="the opponent; three copies play")
     ap.add_argument("--target", type=float, default=TARGET, help="candidate's stated seconds per decision")
     ap.add_argument("--limit", type=float, default=LIMIT, help="seconds before the candidate forfeits one")
     ap.add_argument("--pace", type=float, help="seconds per decision to ask of the candidate (default: the target)")
     args = ap.parse_args()
-    ready = partial(init, args.referee, target=args.target, limit=args.limit, pace=args.pace)
+    ready = partial(init or _init, args.referee, target=args.target, limit=args.limit, pace=args.pace)
     play_all(args, ready, play_board, range(args.seed0, args.seed0 + args.count), "boards", 50)
 
 

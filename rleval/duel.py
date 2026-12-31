@@ -418,14 +418,16 @@ def play_deal(job: tuple[int, int]) -> Row:
     return {"deal": seed, "levels": sum(levels) / 2, "rounds": levels, **tally(_SIDES)}
 
 
-def main(init: Callable[..., None] = _init) -> None:
+def main(init: Callable[..., None] | None = None) -> None:
     ap = match_options(__doc__, "deals", tree=True)
     ap.add_argument("--fallback", default=FALLBACK, help="module:class that moves for a faulted side")
     ap.add_argument("--target", type=float, default=TARGET, help="candidate's stated seconds per move")
     ap.add_argument("--limit", type=float, help="seconds before the candidate forfeits a move (default 5)")
     ap.add_argument("--pace", type=float, help="seconds per move to ask of the candidate (default: the target)")
     args = ap.parse_args()
-    ready = partial(init, args.referee, fallback=args.fallback, target=args.target, limit=args.limit, pace=args.pace)
+    ready = partial(
+        init or _init, args.referee, fallback=args.fallback, target=args.target, limit=args.limit, pace=args.pace
+    )
     play_all(args, ready, play_deal, enumerate(range(args.seed0, args.seed0 + args.count)), "deals", 50)
 
 

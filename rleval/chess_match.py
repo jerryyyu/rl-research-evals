@@ -98,9 +98,9 @@ def play_pair(seed: int) -> Row:
     }
 
 
-def main(init: Callable[..., None] = _init) -> None:
+def main(init: Callable[..., None] | None = None) -> None:
     args = match_options(__doc__, "pairs").parse_args()
-    play_all(args, init, play_pair, range(args.seed0, args.seed0 + args.count), "pairs", 20)
+    play_all(args, init or _init, play_pair, range(args.seed0, args.seed0 + args.count), "pairs", 20)
 
 
 if __name__ == "__main__":
