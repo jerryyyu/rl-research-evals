@@ -25,15 +25,15 @@ class MoveClock(Bots):
     TIMED: ClassVar[tuple[str, ...]]
     clock, deciding = 0.0, False
 
-    def ask(self, kind: str, **data: object) -> tuple[bool, Any]:
+    def ask(self, kind: str, seat: object = None, **data: object) -> tuple[bool, Any]:
         if kind not in self.TIMED:
             if kind == "new" and not self.deciding:  # a crashed bot is sent "new" again within its decision
                 self.clock = self.BANK
-            return super().ask(kind, **data)
+            return super().ask(kind, seat, **data)
         self.clock += self.STEP
         self.deciding = True
         try:
-            answered, answer = super().ask(kind, **data)
+            answered, answer = super().ask(kind, seat, **data)
         finally:
             self.deciding = False
         self.clock -= self.seconds[kind][-1]

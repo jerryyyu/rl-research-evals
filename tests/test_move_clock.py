@@ -76,3 +76,18 @@ def test_chess_puts_only_the_candidate_on_the_clock(monkeypatch):
     assert type(chess_match._SIDES["baseline"]) is chess_match.ChessSide
     assert isinstance(chess_match._SIDES["candidate"], chess_clock.ClockSide)
     assert chess_match._SIDES["candidate"].limits["choose"] == chess_match.LIMIT
+
+
+@pytest.mark.parametrize("kind_of_side", [duel.Side, duel_clock.ClockSide])
+def test_the_seat_can_be_given_by_position_or_by_name(tmp_path, kind_of_side):
+    """Training scripts in the starting bots, which are not in this repository, give it by position."""
+    (tmp_path / "mybot.py").write_text(
+        "class Bot:\n    def decide_play(self, rnd, seat): return [f'{seat} {rnd}']\n"
+        "def make_bot(policy, seed): return Bot()\n")
+    side = kind_of_side({"tree": str(tmp_path), "policy": "x", "factory": "mybot:make_bot"})
+    try:
+        assert side.ask("new", seeds={0: 1, 2: 3})[0]
+        assert side.ask("play", 0, round="r") == (True, ["0 r"])
+        assert side.ask("play", seat=2, round="r") == (True, ["2 r"])
+    finally:
+        side.stop()

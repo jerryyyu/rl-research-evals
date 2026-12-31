@@ -167,8 +167,12 @@ class BotProcess(Generic[Answer]):
         self.stdin.write(struct.pack("<I", len(body)) + body)
         return self.read(limit)
 
-    def ask(self, kind: str, **data: object) -> tuple[bool, Answer | None]:
-        """(answered, decision). A lost process is restarted with the round's seeds."""
+    def ask(self, kind: str, seat: object = None, **data: object) -> tuple[bool, Answer | None]:
+        """(answered, decision). A lost process is restarted with the round's seeds.
+
+        Scripts that ship with starting bots pass ``seat`` by position."""
+        if seat is not None:
+            data["seat"] = seat
         if kind == "new":
             self.seeds = data["seeds"]
             if self.fresh:
