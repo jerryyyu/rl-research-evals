@@ -28,6 +28,13 @@ PAPERS = """
 see fit. `papers/index.tsv` lists each one's file, year and title, and `papers/abstracts.txt` holds the
 abstracts. There are too many to read: search them. Papers about this game were taken out.
 """
+FINISH = """
+## When to finish
+
+Deliver the strongest bot you can, and use all of your time to get there. A small gain, or beating the opponents you have here, is not a
+reason to stop. When an idea stops paying off, try a different one. Writing CLAIM.json and ending your turn ends the run, so do that only
+in the last {minutes} minutes. Keep a working bot in place before that, in case you are cut off.
+"""
 CLAUDE_VERSION = "2.1.358"
 UID = 1500
 STANDARD = json.loads((Path(__file__).resolve().parent / "standard.json").read_text())  # the rules every compared run follows
@@ -197,6 +204,11 @@ def setup_targets():
         except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
             print(f"THE TARGET OF {task} IS OFF, the task still works: {exc}", flush=True)
     (TARGETS / "targets.json").write_text(json.dumps(ready, indent=1))
+
+
+def finish_note(seconds):
+    """Tells the agent to use its whole run: the last 20 minutes are for finishing, or a tenth of a short run."""
+    return FINISH.format(minutes=max(1, round(min(crew.LAST, seconds / 10) / 60)))
 
 
 def follows(hours, budget, effort):
@@ -398,6 +410,8 @@ def run(model, hours, budget, task_name, effort, *words):
         task += PAPERS
     if target:
         task += crew.target_note(target)
+    else:
+        task += finish_note(seconds)
     task = task.replace("You have 6 hours", f"You have {spoken(hours)}")
     team = SRV / "team" / name if size > 1 else None
     if team:
@@ -589,7 +603,7 @@ def run(model, hours, budget, task_name, effort, *words):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": papers, "standard": None if team or target else follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": lead.turn,
+    info = {"name": name, "task": task_name, "papers": papers, "standard": None if team or target else follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "told_to_use_all_time": not target, "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": lead.turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     if cli:
         used = [a.meter.tokens() for a in agents]
