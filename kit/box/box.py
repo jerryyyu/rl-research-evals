@@ -48,6 +48,13 @@ PAPERS = """
 see fit. `papers/index.tsv` lists each one's file, year and title, and `papers/abstracts.txt` holds the
 abstracts. There are too many to read: search them. Papers about this game were taken out.
 """
+FINISH = """
+## When to finish
+
+Deliver the strongest bot you can, and use all of your time to get there. A small gain, or beating the opponents you have here, is not a
+reason to stop. When an idea stops paying off, try a different one. Writing CLAIM.json and ending your turn ends the run, so do that only
+in the last {minutes} minutes. Keep a working bot in place before that, in case you are cut off.
+"""
 CLAUDE_VERSION = "2.1.358"
 UID = 1500
 STANDARD = json.loads(
@@ -326,6 +333,11 @@ def check_target(task: str, match: crew.Match) -> None:
     sh(referee_command(folder, game, side, side, 1, 1, 1, out, extra), cwd=KIT)
     if any(n > 5 for n in read(out)["faults"].values()):
         raise RuntimeError(f"{match['opponent']} does not play properly here")
+
+
+def finish_note(hours: float) -> str:
+    """Tells the agent to use its whole run: the last 20 minutes are for finishing, or a tenth of a short run."""
+    return FINISH.format(minutes=max(1, round(min(crew.LAST, round(hours * 3600) / 10) / 60)))
 
 
 def follows(hours: float | str, budget: float | str, effort: str) -> str | None:
@@ -915,7 +927,7 @@ def task_text(start: Path, hours: float, target: crew.Target | None, *, papers: 
     """The task with the run's real time limit."""
     task = (start / "TASK.md").read_text()
     assert "You have 6 hours" in task
-    task += (PAPERS if papers else "") + (crew.target_note(target) if target else "")
+    task += (PAPERS if papers else "") + (crew.target_note(target) if target else finish_note(hours))
     return task.replace("You have 6 hours", f"You have {spoken(hours)}")
 
 
@@ -1001,6 +1013,7 @@ def run(model: str, hours: float | str, budget: float | str, task_name: str, eff
         "model": model,
         "effort": effort,
         "hours": round(hours, 4),
+        "told_to_use_all_time": not target,
         "ended": lead.why,
         "claimed": (lead.work / "CLAIM.json").is_file(),
         "turns": lead.turns,

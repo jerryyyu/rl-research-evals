@@ -94,6 +94,7 @@ def test_a_run_goes_on_until_the_target_is_reached(aimed, monkeypatch):
     assert info["ended"] == "target reached" and info["target_reached"] and info["standard"] is None and info["claimed"]
     assert [c["passed"] for c in info["checks"]] == [False, False, True] and len(prompts) == 3
     assert "win a lot." in prompts[0] and "Not there yet" in prompts[1]
+    assert "When to finish" not in prompts[0]  # a target already keeps it going, and it may claim early
     assert "0.1" not in prompts[1] and "ci95" not in prompts[1] and "ladder" not in "".join(prompts)  # it learns pass or not, nothing else
     assert len(set(seeds)) == len(seeds) and "-target-" in info["name"]
 
@@ -249,3 +250,12 @@ def command_of(pid):
             return f.read()
     except OSError:
         return ""
+
+
+@pytest.mark.parametrize("hours,last", [("8", 20), ("2", 12), ("5m", 1)])
+def test_every_other_run_is_told_to_use_all_its_time(box, monkeypatch, hours, last):
+    prompts = []
+    monkeypatch.setattr(box, "boxed", claims(prompts))
+    box.run("opus", hours, "25", "go/scratch", "medium")
+    assert "use all of your time" in prompts[0] and f"in the last {last} minutes" in prompts[0]
+    assert info_of(box)[1]["told_to_use_all_time"]
