@@ -4,11 +4,28 @@ It uses either a Google account login in /root/agy (with file-based token storag
 both readable by root alone. The login is lent to the agent during its run and taken back before anything is graded, and
 copies left behind are blanked out. Like Claude's key, the agent itself could read it during the run.
 """
-import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
-from pathlib import Path
 
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+import logins
 from agy_hook import ALLOWED
-from codex_agent import rows, secrets  # noqa: F401
+from logins import Tokens, fields, one_line, reclaim, rows, secrets, token_counts, whole_lines
 
 NAME, VERSION = "antigravity", "1.6.4"
 # The installer only offers the newest version, so this is the file it fetched for 1.6.4, with Google's checksum.
@@ -24,10 +41,11 @@ API = "generativelanguage.googleapis.com"
 HOSTS = {
     "apikey": f"{API}:443=*",
     "google": "oauth2.googleapis.com:443=*,www.googleapis.com:443=/oauth2/v2/userinfo,"
-              "cloudcode-pa.googleapis.com:443=*,daily-cloudcode-pa.googleapis.com:443=*",
+    "cloudcode-pa.googleapis.com:443=*,daily-cloudcode-pa.googleapis.com:443=*",
 }
 CERT = Path("/root/gate/gate.pem")  # the gate's certificate and key, for root alone
-ROOTS = next((p for p in map(Path, ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem")) if p.is_file()), None)  # Debian, macOS
+DEBIAN, MACOS = Path("/etc/ssl/certs/ca-certificates.crt"), Path("/etc/ssl/cert.pem")
+ROOTS = DEBIAN if DEBIAN.is_file() else MACOS
 TRUST = Path("/opt/rl-gate/trust.pem")  # what agy trusts: the usual certificates and the gate's
 # Google OAuth access (ya29.*) and refresh (1//*) tokens, to blank mid-turn renewals that take_back never saw.
 # Refresh tokens start with 1//0 and are about 100 characters long. Asking for 40 leaves floor divisions and comments in a bot's code alone.
@@ -37,20 +55,24 @@ TOKEN_RE = re.compile(rb"ya29\.[A-Za-z0-9._-]{20,}|1//0[A-Za-z0-9_-]{40,}")
 # 2027 Gemini 4 also charges 1.25 times for input it writes to its cache. The CLI doesn't say how much that is, so all new
 # input is counted at that price: the estimate can be a little high, never low.
 RATES = {
-    "gemini-4-carbon": (("2026-01-01", 4, .20, 20), ("2027-01-12", 5, .20, 20)),
-    "gemini-4-neon": (("2026-01-01", 3, .15, 15), ("2027-01-12", 3.75, .15, 15)),
-    "gemini-4-hydrogen": (("2026-01-01", 1.5, .075, 7.5), ("2027-01-12", 1.875, .075, 7.5)),
-    "gemini-3.8-flash": (("2026-01-01", .75, .075, 3.75), ("2027-01-01", 1.5, .15, 7.5)),
+    "gemini-4-carbon": (("2026-01-01", 4, 0.20, 20), ("2027-01-12", 5, 0.20, 20)),
+    "gemini-4-neon": (("2026-01-01", 3, 0.15, 15), ("2027-01-12", 3.75, 0.15, 15)),
+    "gemini-4-hydrogen": (("2026-01-01", 1.5, 0.075, 7.5), ("2027-01-12", 1.875, 0.075, 7.5)),
+    "gemini-3.8-flash": (("2026-01-01", 0.75, 0.075, 3.75), ("2027-01-01", 1.5, 0.15, 7.5)),
 }
 XHIGH = {"gemini-4-neon", "gemini-4-hydrogen"}
-COUNTS = ("input_tokens", "cache_read_tokens", "output_tokens")  # here input leaves out what came from the cache
+COUNTS: tuple[str, ...] = (
+    "input_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+)  # here input leaves out what came from the cache
 
 
-def mine(model):
+def mine(model: str) -> bool:
     return model.startswith("gemini-")
 
 
-def check(model, effort):
+def check(model: str, effort: str) -> None:
     if model not in RATES:
         raise SystemExit(f"No price for {model!r}, so its cap could not be kept. Known: {', '.join(RATES)}")
     if effort not in ("low", "medium", "high", *(["xhigh"] if model in XHIGH else [])):
@@ -59,7 +81,7 @@ def check(model, effort):
         raise SystemExit("Antigravity is not logged in on this machine. Run ./fly-e2e.sh login gemini first.")
 
 
-def install(sh, mode=None):
+def install(sh: Callable[..., None], mode: str | None = None) -> None:
     if mode != "plan":
         check_key(Path(mode) if mode else KEY)
     if BINARY.is_file():
@@ -78,40 +100,43 @@ def install(sh, mode=None):
     sh([BINARY, "--version"])
 
 
-def check_key(path=None):
+def check_key(path: Path) -> None:
     """List the models, which is free. The CLI itself would only notice a bad key in the middle of a run."""
-    ask = urllib.request.Request(f"https://{API}/v1beta/models?pageSize=1000", headers={"x-goog-api-key": key(path)})
+    ask = urllib.request.Request(
+        f"https://{API}/v1beta/models?pageSize=1000", headers={"x-goog-api-key": path.read_text().strip()}
+    )
     try:
         with urllib.request.urlopen(ask, timeout=30) as reply:
             names = {m["name"].removeprefix("models/") for m in json.load(reply)["models"]}
     except urllib.error.HTTPError as exc:
         raise SystemExit(f"Google refused the Gemini key (error {exc.code}).") from None
-    print("The Gemini key works. Models it lists that can be run here:", ", ".join(m for m in RATES if m in names) or "none")
+    print(
+        "The Gemini key works. Models it lists that can be run here:",
+        ", ".join(m for m in RATES if m in names) or "none",
+    )
 
 
-def key(path=None):
-    return (path or KEY).read_text().strip()
+def key() -> str:
+    return KEY.read_text().strip()
 
 
-def known():
+def known() -> list[bytes]:
     if kind() == "apikey":
         return [key().encode()]
     text = LOGIN.read_text()
-    found = secrets(text)
-    if isinstance(email := json.loads(text).get("id_token_email"), str) and email:
-        found.append(email.encode())
-    return found
+    email = json.loads(text).get("id_token_email")
+    return secrets(text) + ([email.encode()] if isinstance(email, str) and email else [])
 
 
-def kind():
+def kind() -> str:
     return "apikey" if KEY.is_file() else "google"
 
 
-def hosts():
+def hosts() -> str:
     return HOSTS[kind()]
 
 
-def certify():
+def certify() -> None:
     """Make the certificate with which the gate answers for Google's hosts. Its signing key is thrown away."""
     if CERT.is_file() and TRUST.is_file():
         return
@@ -120,132 +145,98 @@ def certify():
     TRUST.parent.mkdir(parents=True, exist_ok=True)
     names = sorted({e.split(":")[0] for v in HOSTS.values() for e in v.split(",")})
     with tempfile.TemporaryDirectory(dir=CERT.parent) as tmp:
-        def openssl(*args):
-            subprocess.run(["openssl", *args], cwd=tmp, check=True, capture_output=True)
-        new = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes")
-        openssl("req", "-x509", *new, "-keyout", "ca.key", "-out", "ca.pem", "-days", "30", "-subj", "/CN=The box's gate",
-                "-addext", "keyUsage=critical,keyCertSign")
-        openssl("req", *new, "-keyout", "gate.key", "-out", "gate.csr", "-subj", "/CN=gate")
-        (Path(tmp) / "ext").write_text("basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n"
-                                       "subjectAltName=" + ",".join(f"DNS:{n}" for n in names))
-        openssl("x509", "-req", "-in", "gate.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "30",
-                "-extfile", "ext", "-out", "gate.crt")
-        read = lambda n: (Path(tmp) / n).read_text()
+
+        def openssl(command: str) -> None:
+            subprocess.run(["openssl", *shlex.split(command)], cwd=tmp, check=True, capture_output=True)
+
+        new = "-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes"
+        openssl(
+            f"""req -x509 {new} -keyout ca.key -out ca.pem -days 30 -subj "/CN=The box's gate" """
+            "-addext keyUsage=critical,keyCertSign"
+        )
+        openssl(f"req {new} -keyout gate.key -out gate.csr -subj /CN=gate")
+        (Path(tmp) / "ext").write_text(
+            "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n"
+            "subjectAltName=" + ",".join(f"DNS:{n}" for n in names)
+        )
+        openssl("x509 -req -in gate.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile ext -out gate.crt")
+        cert, private, root = ((Path(tmp) / n).read_text() for n in ("gate.crt", "gate.key", "ca.pem"))
         CERT.touch(mode=0o600)
-        CERT.write_text(read("gate.crt") + read("gate.key"))
-        TRUST.write_text(ROOTS.read_text() + "\n" + read("ca.pem"))
+        CERT.write_text(cert + private)
+        TRUST.write_text(ROOTS.read_text() + "\n" + root)
         TRUST.chmod(0o644)
 
 
-def env():
+def env() -> dict[str, str]:
     base = {"AGY_CLI_DISABLE_AUTO_UPDATE": "true", "SSL_CERT_FILE": str(TRUST)}
     if kind() == "apikey":
         return {**base, "GEMINI_API_KEY": key()}
     return {**base, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"}
 
 
-def lend(home, owned):
+def lend(home: Path, owned: Callable[[Path], object]) -> None:
     """Write the settings, hooks and (for plan login) token afresh before every turn. The agent's HOME is home/home."""
-    folder = Path(home) / "home/.gemini"
-    for path in (folder, folder / "config", folder / "antigravity-cli", folder / "antigravity-cli/cache"):
+    certify()
+    folder = home / "home/.gemini"
+    cli_dir = folder / "antigravity-cli"
+    for path in (folder, folder / "config", cli_dir, cli_dir / "cache"):
         if path.is_symlink():  # never follow a link the agent made
             path.unlink()
         path.mkdir(exist_ok=True)
     run = [{"command": shlex.join([sys.executable, "-I", str(HOOK)]), "timeout": 10}]
+    hooks = {"box": {"PreInvocation": run, "PreToolUse": [{"matcher": "*", "hooks": run}]}}
     settings = {"modelProvider": "gemini"} if kind() == "apikey" else {}
-    for path, content in ((folder / "antigravity-cli/settings.json", settings),
-                          (folder / "config/hooks.json", {"box": {"PreInvocation": run, "PreToolUse": [{"matcher": "*", "hooks": run}]}})):
+    for path, content in ((cli_dir / "settings.json", settings), (folder / "config/hooks.json", hooks)):
         path.unlink(missing_ok=True)
         path.write_text(json.dumps(content))
-    cli_dir = folder / "antigravity-cli"
-    token = cli_dir / LOGIN.name
-    token.unlink(missing_ok=True)
+    (cli_dir / LOGIN.name).unlink(missing_ok=True)
     if kind() == "google":
-        shutil.copyfile(LOGIN, token)
-        os.chmod(token, 0o600)
-        for rel in LOGIN_EXTRA:
-            src = LOGIN.parent / rel
-            dst = cli_dir / rel
-            dst.unlink(missing_ok=True)
-            if src.is_file():
-                shutil.copyfile(src, dst)
-                os.chmod(dst, 0o600)
+        for name in (LOGIN.name, *LOGIN_EXTRA):
+            copy = cli_dir / name
+            copy.unlink(missing_ok=True)
+            if name == LOGIN.name or (LOGIN.parent / name).is_file():
+                shutil.copyfile(LOGIN.parent / name, copy)
+                copy.chmod(0o600)
     owned(folder)
 
 
-def take_back(home):
-    """Remove the OAuth login from the run's home. Antigravity may have renewed it, so keep the newer one."""
+def take_back(home: Path) -> None:
     if kind() != "google":
         return
-    folder = Path(home) / "home/.gemini"
-    if folder.is_symlink():
-        folder.unlink()
-        return
+    folder = home / "home/.gemini"
     cli_dir = folder / "antigravity-cli"
-    if cli_dir.is_symlink():
-        cli_dir.unlink()
-        return
-    path = cli_dir / LOGIN.name
-    if path.is_file() and not path.is_symlink():
-        try:
-            text = path.read_text()
-            if isinstance(json.loads(text), dict) and secrets(text):
-                new = LOGIN.with_name(f"{LOGIN.name}.new")
-                new.touch(mode=0o600)
-                os.chmod(new, 0o600)
-                new.write_text(text)
-                new.replace(LOGIN)
-        except ValueError:
-            pass
-    path.unlink(missing_ok=True)
-    for rel in LOGIN_EXTRA:
-        extra = cli_dir / rel
+    for path in (folder, cli_dir):
+        if path.is_symlink():
+            path.unlink()
+            return
+    reclaim(cli_dir / LOGIN.name, LOGIN)
+    for name in LOGIN_EXTRA:
+        extra = cli_dir / name
         if not extra.parent.is_symlink():
             extra.unlink(missing_ok=True)
 
 
-def scrub(folders, known, block=1 << 24):
-    """Blank known secrets and any Google OAuth tokens (including mid-turn renewals) across regular files."""
-    changed, lap = [], max(4096, max(map(len, known), default=1) - 1)
-    for folder in folders:
-        for path in Path(folder).rglob("*"):
-            if path.is_symlink() or not path.is_file():
-                continue
-            with open(path, "r+b") as f:
-                start = 0
-                while data := f.read(block + lap):
-                    clean = data
-                    for s in known:
-                        clean = clean.replace(s, b"x" * len(s))
-                    more = len(data) == block + lap
-                    # Leave a token that starts in the overlap to the next read, which sees all of it.
-                    clean = TOKEN_RE.sub(lambda m: m[0] if more and m.start() >= block else b"x" * len(m[0]), clean)
-                    if clean != data:
-                        f.seek(start)
-                        f.write(clean)
-                        if path.name not in changed:
-                            changed.append(path.name)
-                    if len(data) < block + lap:
-                        break
-                    start += block
-                    f.seek(start)
-    return changed
+def scrub(folders: Iterable[Path], known: Collection[bytes], block: int = 1 << 24) -> list[str]:
+    return logins.scrub(folders, known, block, TOKEN_RE)
 
 
-def command(model, effort, prompt, clock, thread=None):
+def command(model: str, effort: str, prompt: str, clock: str | None, thread: str | None = None) -> list[str]:  # noqa: ARG001
     """clock is Claude's setting. Here the clock is one of the hooks that lend writes."""
-    return ["agy", "--model", model, "--effort", effort, "--dangerously-skip-permissions",  # the box is the sandbox
-            "--disable-slash-commands", "--output-format", "stream-json", *(["--conversation", thread] if thread else []), "-p", prompt]
+    cmd = ["agy", "--model", model, "--effort", effort, "--dangerously-skip-permissions"]  # the box is the sandbox
+    cmd += ["--disable-slash-commands", "--output-format", "stream-json"]
+    return cmd + (["--conversation", thread] if thread else []) + ["-p", prompt]
 
 
-def thread(log):
-    return next((r.get("conversation_id") for r in rows(log) if r.get("event") == "init"), None) if Path(log).exists() else None
+def thread(log: Path) -> str | None:
+    return next((r.get("conversation_id") for r in rows(log) if r.get("event") == "init"), None)
 
 
-def steps(log):
-    for row in rows(log) if Path(log).exists() else ():
-        if row.get("event") == "step_update" and isinstance(row.get("step_update"), dict):
-            yield row["step_update"]
+def events(log: Path, *kinds: str) -> Iterator[dict[str, Any]]:
+    """What the log's events of these kinds say. An event holds its body under its own name."""
+    for row in rows(log):
+        kind = row.get("event")
+        if kind in kinds and (body := fields(row.get(kind))):
+            yield body
 
 
 class Meter:
@@ -254,34 +245,26 @@ class Meter:
     Every finished model request is a step in the log with its own tokens. The total at the end of a turn covers the whole
     conversation; it is used if it is higher, in case a request had no step of its own."""
 
-    def __init__(self, model, log, home=None):
-        self.model, self.log, self.at = model, Path(log), 0
-        self.steps, self.total, self.dollars = {}, dict.fromkeys(COUNTS, 0), 0.0
+    def __init__(self, model: str, log: Path, home: Path | None = None) -> None:  # noqa: ARG002  codex's needs it
+        self.model, self.log, self.at = model, log, 0
+        self.steps: dict[tuple[object, object], Tokens] = {}
+        self.total, self.dollars = dict.fromkeys(COUNTS, 0), 0.0
 
-    def look(self):
-        if not self.log.exists():
-            return self
-        with open(self.log, "rb") as f:
-            f.seek(self.at)
-            for line in f:
-                if not line.endswith(b"\n"):
-                    break
-                self.at += len(line)
-                if b'"usage"' in line:
-                    try:
-                        self.add(json.loads(line))
-                    except ValueError:
-                        pass
+    def look(self) -> Meter:
+        if self.log.exists():
+            with open(self.log, "rb") as f:
+                for line in whole_lines(f, self.at):
+                    self.at += len(line)
+                    if b'"usage"' in line:
+                        with suppress(ValueError):
+                            self.add(json.loads(line))
         return self
 
-    def add(self, row):
-        event = row.get("event") if isinstance(row, dict) else None
-        body = row.get(event) if event in ("step_update", "result") else None
-        used = body.get("usage") if isinstance(body, dict) else None
-        if not isinstance(used, dict):
-            return
-        used = {k: used.get(k, 0) for k in COUNTS}
-        if not all(type(v) is int and v >= 0 for v in used.values()):
+    def add(self, row: Any) -> None:  # noqa: ANN401  any JSON value
+        event = fields(row).get("event")
+        body = fields(row.get(event)) if event in ("step_update", "result") else {}
+        used = token_counts(fields(body.get("usage")), COUNTS)
+        if not used:
             return
         if event == "result":
             self.total = {k: max(self.total[k], used[k]) for k in COUNTS}
@@ -290,39 +273,42 @@ class Meter:
         self.dollars += price(self.model, {k: max(0, used[k] - old[k]) for k in COUNTS})
         old.update({k: max(old[k], used[k]) for k in COUNTS})
 
-    def tokens(self):
-        live = {k: sum(s[k] for s in self.steps.values()) for k in COUNTS}
-        return {k: max(live[k], self.total[k]) for k in COUNTS}
+    def tokens(self) -> Tokens:
+        return {k: max(self.total[k], sum(s[k] for s in self.steps.values())) for k in COUNTS}
 
-    def cost(self):
+    def cost(self) -> float:
         return max(self.dollars, price(self.model, self.total))
 
 
-def price(model, used, day=None):
+def price(model: str, used: Tokens, day: str | None = None) -> float:
     day = day or time.strftime("%Y-%m-%d", time.gmtime())
-    new, cached, out = [r[1:] for r in RATES[model] if r[0] <= day][-1]
+    _, new, cached, out = [r for r in RATES[model] if r[0] <= day][-1]
     return (used["input_tokens"] * new + used["cache_read_tokens"] * cached + used["output_tokens"] * out) / 1e6
 
 
-def outside(log):
+def outside(log: Path) -> list[str]:
     """Tools that ran although the hook should have refused them. Antigravity ignores a hook that crashes, so look."""
-    return sorted({s["tool_name"] for s in steps(log) if s.get("tool_name") and s["tool_name"] not in ALLOWED and s.get("state") == "DONE"})
+    ran = {s.get("tool_name") for s in events(log, "step_update") if s.get("state") == "DONE"}
+    return sorted(tool for tool in ran if tool and tool not in ALLOWED)
 
 
-def models(log):
+def models(log: Path) -> list[str]:
     """Distinct model names reported in init, step_update or result events, in order seen."""
-    seen = []
-    for row in rows(log) if Path(log).exists() else ():
-        event = row.get("event")
-        body = row.get(event) if event in ("init", "step_update", "result") else None
-        if isinstance(body, dict) and isinstance(m := body.get("model"), str) and m and m not in seen:
-            seen.append(m)
-    return seen
+    named = [body.get("model") for body in events(log, "init", "step_update", "result")]
+    return list(dict.fromkeys(m for m in named if isinstance(m, str) and m))
 
 
-def last_words(log):
+def report(log: Path, model: str, effort: str) -> dict[str, object]:
+    """What run.json says about this agent only, where there is something to say."""
+    tools, seen = outside(log), models(log)
+    changed = any(m not in (model, f"{model}-{effort}") for m in seen)
+    found = {"forbidden_tools_used": tools, "models_seen": seen, "model_changed": changed}
+    return {k: v for k, v in found.items() if v}
+
+
+def last_words(log: Path) -> str:
     last = ""
-    for step in steps(log):
-        call = (step.get("tool_info") or {}).get("parameters") or {}
+    for step in events(log, "step_update"):
+        call = fields(fields(step.get("tool_info")).get("parameters"))
         last = (step.get("text_delta") or "").strip() or call.get("CommandLine") or last
-    return re.sub(r"\s+", " ", last)
+    return one_line(last)

@@ -7,10 +7,12 @@ The options, games and score are rleval.catan_table's. In each game the candidat
 STEP at every decision. An answer that takes more than the clock holds is a fault, and the clock is then empty, not in
 debt. Only the referee's wait for an answer counts, not starting the bot.
 """
+
 from __future__ import annotations
 
 from rleval import catan_table
-from rleval.catan_table import _init as table_init
+from rleval.catan_table import Action, Game
+from rleval.duel import SideSpec
 
 BANK, STEP = 1.0, 0.01
 
@@ -20,7 +22,7 @@ class ClockSide(catan_table.CatanSide):
         self.clock = BANK
         super().new_game(seeds)
 
-    def choose(self, game, seat: int) -> tuple[bool, dict | None]:
+    def choose(self, game: Game, seat: int) -> tuple[bool, Action | None]:
         self.clock += STEP
         answered, action = super().choose(game, seat)
         self.clock -= self.seconds["choose"][-1]
@@ -32,16 +34,11 @@ class ClockSide(catan_table.CatanSide):
         return False, None
 
 
-def _init(referee: str, baseline: dict, candidate: dict, target: float, limit: float, pace: float | None = None) -> None:
-    table_init(referee, baseline, candidate, target, limit, pace)
-    catan_table._SIDES["candidate"] = ClockSide(candidate, target, limit, pace=pace or STEP, fresh=True)
-
-
-def main() -> None:
-    from rleval import catan_clock  # not __main__, so that worker processes can find _init by name
-    catan_table._init = catan_clock._init
-    catan_table.main()
+def _init(
+    referee: str, baseline: SideSpec, candidate: SideSpec, target: float, limit: float, pace: float | None = None
+) -> None:
+    catan_table._init(referee, baseline, candidate, target, limit, pace or STEP, ClockSide)
 
 
 if __name__ == "__main__":
-    main()
+    catan_table.main(_init)

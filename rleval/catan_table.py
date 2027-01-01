@@ -17,132 +17,131 @@ The candidate gets a new process for every game, so nothing it remembers carries
 Bots can read the seconds they should use per decision from MOVE_SECONDS: the target, or --pace for
 the candidate.
 """
+
 from __future__ import annotations
 
-import argparse
-import json
-import random
+import importlib
 import sys
-import time
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
+from typing import Any, TypeAlias
 
 from rleval.catan_random_bot import RandomBot
-from rleval.duel import Side, bot_seed, load_side
+from rleval.duel import SEATS, BotProcess, Row, SideSpec, bot_seed, match_options, play_all, tally
 
 TARGET, LIMIT = 0.3, 1.0
 MAX_CHOICES, MAX_TURNS = 40, 1000
 
+Game: TypeAlias = Any  # the engine's game: the rules come from the --referee tree at run time
+Action: TypeAlias = dict[str, Any]
 
-class CatanSide(Side):
-    worker, factory = Path(__file__).with_name("catan_worker.py"), "catan_ai.bots:make_policy"
 
-    def __init__(self, spec: dict, target: float = TARGET, limit: float = 5.0, **kw):
-        super().__init__(spec, target, **kw)
-        self.limits = {"new": 120.0, "choose": limit}
-        self.clear()
+def observe(game: Game, seat: int) -> object:
+    """What the seat may know, without the history."""
+    observation = importlib.import_module("catan_ai.observation").Observation
+    return observation.from_game(game, seat, include_events=False)
 
-    def clear(self) -> None:
-        self.faults, self.errors, self.seconds = 0, [], {"choose": []}
+
+def events_since(game: Game, seat: int, sent: int) -> list[Action]:
+    """The end of what game.observed_view_events(seat) shows, without rebuilding the whole history each time."""
+    return [{**e["public"], **e["private"].get(seat, {})} for e in game.events[sent:]]
+
+
+class CatanSide(BotProcess[Action]):
+    worker, factory = "catan_worker.py", "catan_ai.bots:make_policy"
+    limits, target = {"new": 120.0, "choose": 5.0}, TARGET
+    key, types = "action", (dict,)
 
     def new_game(self, seeds: dict[int, int]) -> None:
         self.sent = dict.fromkeys(seeds, 0)
         self.ask("new", seeds=seeds)
 
-    def choose(self, game, seat: int) -> tuple[bool, dict | None]:
-        from catan_ai.observation import Observation
+    def choose(self, game: Game, seat: int) -> tuple[bool, Action | None]:
         if self.proc is None:  # a restarted process has lost the history
             self.sent = dict.fromkeys(self.sent, 0)
-        # What game.observed_view_events(seat) shows, without rebuilding the whole history each time.
-        events = [e["public"] | e["private"].get(seat, {}) for e in game.events[self.sent[seat]:]]
+        events = events_since(game, seat, self.sent[seat])
         self.sent[seat] = len(game.events)
-        return self.ask("choose", seat, view=Observation.from_game(game, seat, include_events=False),
-                        events=events)
-
-    def reply(self, answer: dict):
-        if "action" in answer and not isinstance(answer["action"], dict):
-            raise ValueError("malformed action")
-        return answer.get("action")
+        return self.ask("choose", seat=seat, view=observe(game, seat), events=events)
 
 
-def play_game(seed: int, seat: int, sides: dict[str, CatanSide]) -> int | None:
-    """The winning seat, with the candidate in ``seat``."""
-    from catan_ai.engine import Game
-    from catan_ai.observation import Observation
-
-    game = Game.new([f"P{s}" for s in range(4)], seed)
-    referee = RandomBot(seed=seed)
-    team = {s: "candidate" if s == seat else "baseline" for s in range(4)}
-    for name, side in sides.items():
-        side.new_game({s: bot_seed(seed, s) for s in range(4) if team[s] == name})
+def play(game: Game, decide: Callable[[int], None], endless: Callable[[int], None] | None = None) -> None:
+    """Play a new game to its end. ``endless`` hears of a seat whose turn is ended for it."""
     turn, choices = 0, 0
     while game.winner is None and game.turn < MAX_TURNS:
-        actor = game.current
-        turn, choices = (game.turn, choices + 1) if game.turn == turn else (game.turn, 0)
-        legal = game.legal_actions(actor)
+        seat = game.current
+        choices = choices + 1 if game.turn == turn else 0
+        turn = game.turn
+        legal = game.legal_actions(seat)
         if len(legal) == 1 and game.phase != "actions":  # nothing to decide; trades need no legal entry
-            game.apply(actor, legal[0])
-            continue
+            game.apply(seat, legal[0])
+        elif choices > MAX_CHOICES and game.phase == "actions":
+            if endless:
+                endless(seat)
+            game.apply(seat, {"type": "end_turn"})
+        else:
+            decide(seat)
+
+
+def play_game(seed: int, seat: int, sides: Mapping[str, CatanSide]) -> int | None:
+    """The winning seat, with the candidate in ``seat``."""
+    game: Game = importlib.import_module("catan_ai.engine").Game.new([f"P{s}" for s in SEATS], seed)
+    referee = RandomBot(seed=seed)
+    team = ["candidate" if s == seat else "baseline" for s in SEATS]
+    for name, side in sides.items():
+        side.new_game({s: bot_seed(seed, s) for s in SEATS if team[s] == name})
+
+    def endless(actor: int) -> None:
+        sides[team[actor]].fault("choose", "too many decisions in one turn")
+
+    def decide(actor: int) -> None:
         side = sides[team[actor]]
-        if choices > MAX_CHOICES and game.phase == "actions":
-            side.fault("choose", "too many decisions in one turn")
-            game.apply(actor, {"type": "end_turn"})
-            continue
         answered, action = side.choose(game, actor)
         if answered:
             try:
                 game.apply(actor, action)
-                continue
-            except Exception as exc:  # the engine refuses an illegal action before changing state
+            except Exception as exc:  # noqa: BLE001  the engine refuses an illegal action before changing state
                 side.fault("choose", f"illegal: {type(exc).__name__}: {exc}"[:200])
-        game.apply(actor, referee.choose(Observation.from_game(game, actor, include_events=False), actor))
+            else:
+                return
+        game.apply(actor, referee.choose(observe(game, actor), actor))
+
+    play(game, decide, endless)
     return game.winner
 
 
 _SIDES: dict[str, CatanSide] = {}
 
 
-def _init(referee: str, baseline: dict, candidate: dict, target: float, limit: float, pace: float | None = None) -> None:
+def _init(
+    referee: str,
+    baseline: SideSpec,
+    candidate: SideSpec,
+    target: float,
+    limit: float,
+    pace: float | None = None,
+    side: type[CatanSide] = CatanSide,
+) -> None:
     sys.path.insert(0, str(Path(referee).resolve()))
-    _SIDES.update(baseline=CatanSide(baseline, pace=target), candidate=CatanSide(candidate, target, limit, pace=pace, fresh=True))
+    _SIDES.update(baseline=CatanSide(baseline, pace=target), candidate=side(candidate, target, limit, pace, fresh=True))
 
 
-def play_board(seed: int) -> dict:
+def play_board(seed: int) -> Row:
     for side in _SIDES.values():
         side.clear()
-    winners = [play_game(seed, seat, _SIDES) for seat in range(4)]
-    return {"deal": seed, "gain": sum(w == s for s, w in enumerate(winners)) / 4 - 0.25, "winners": winners,
-            "faults": {n: s.faults for n, s in _SIDES.items()},
-            "errors": {n: s.errors for n, s in _SIDES.items() if s.errors},
-            "slowest": {n: round(max(s.seconds["choose"], default=0), 3) for n, s in _SIDES.items()},
-            "over_target": {n: sum(t > s.target for t in s.seconds["choose"]) for n, s in _SIDES.items()},
-            "decisions": {n: len(s.seconds["choose"]) for n, s in _SIDES.items()},
-            "seconds": {n: round(sum(s.seconds["choose"]), 3) for n, s in _SIDES.items()}}
+    winners = [play_game(seed, seat, _SIDES) for seat in SEATS]
+    gain = sum(w == s for s, w in enumerate(winners)) / 4 - 0.25
+    return {"deal": seed, "gain": gain, "winners": winners, **tally(_SIDES)}
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--referee", required=True, help="trusted source tree whose engine keeps the rules")
-    ap.add_argument("--baseline", required=True, help="the opponent; three copies play")
-    ap.add_argument("--candidate", required=True)
-    ap.add_argument("--seed0", type=int, required=True, help="keep this secret from the agent")
-    ap.add_argument("--boards", type=int, required=True)
-    ap.add_argument("--workers", type=int, default=1)
-    ap.add_argument("--out", required=True)
+def main(init: Callable[..., None] | None = None) -> None:
+    ap = match_options(__doc__, "boards", tree=True, baseline="the opponent; three copies play")
     ap.add_argument("--target", type=float, default=TARGET, help="candidate's stated seconds per decision")
     ap.add_argument("--limit", type=float, default=LIMIT, help="seconds before the candidate forfeits one")
     ap.add_argument("--pace", type=float, help="seconds per decision to ask of the candidate (default: the target)")
     args = ap.parse_args()
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    sides = [load_side(p) for p in (args.baseline, args.candidate)]
-    began = time.monotonic()
-    with out.open("x") as handle, ProcessPoolExecutor(
-            args.workers, initializer=_init, initargs=(args.referee, *sides, args.target, args.limit, args.pace)) as pool:
-        for n, row in enumerate(pool.map(play_board, range(args.seed0, args.seed0 + args.boards)), 1):
-            print(json.dumps(row), file=handle, flush=True)
-            if n % 50 == 0 or n == args.boards:
-                print(f"{n}/{args.boards} boards, {time.monotonic() - began:.0f} s", file=sys.stderr)
+    ready = partial(init or _init, args.referee, target=args.target, limit=args.limit, pace=args.pace)
+    play_all(args, ready, play_board, range(args.seed0, args.seed0 + args.count), "boards", 50)
 
 
 if __name__ == "__main__":

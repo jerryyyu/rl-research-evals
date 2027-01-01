@@ -3,38 +3,45 @@
 It needs only ``shengji.engine``. Every play is legal by construction: a follower keeps the led
 suit, then the tractor or pairs the lead obliges, then fills with random cards.
 """
+
+import importlib
 import random
+from typing import Any, TypeAlias
+
+Round: TypeAlias = Any  # the engine's round
+Cards: TypeAlias = list[str]
 
 
 class RandomBot:
-    def __init__(self, policy: str = "random", seed: int | None = None):
+    def __init__(self, policy: str = "random", seed: int | None = None) -> None:  # noqa: ARG002  every factory gets it
         self.rng = random.Random(seed)
 
-    def decide_declare(self, rnd, seat, final=False):
+    def decide_declare(self, rnd: Round, seat: int, final: bool = False) -> Cards | None:  # noqa: ARG002, FBT001, FBT002
         options = rnd.declare_options(seat)
         return self.rng.choice(options) if options and self.rng.random() < 0.1 else None
 
-    def decide_bury(self, rnd, seat):
+    def decide_bury(self, rnd: Round, seat: int) -> Cards:
         return self.rng.sample(rnd.hands[seat], 8)
 
-    def decide_play(self, rnd, seat):
+    def decide_play(self, rnd: Round, seat: int) -> Cards:
         hand = list(rnd.hands[seat])
         if not rnd.trick.plays:
             card = self.rng.choice(hand)
             return [card, card] if hand.count(card) == 2 and self.rng.random() < 0.5 else [card]
         return self._follow(hand, rnd.trick.plays[0].cards, rnd.ordering)
 
-    def _follow(self, hand, lead, ordering):
-        from shengji.engine.combos import decompose, find_tractor_runs
+    def _follow(self, hand: Cards, lead: Cards, ordering: Any) -> Cards:  # noqa: ANN401
+        combos = importlib.import_module("shengji.engine.combos")
+
         led = ordering.eff_suit(lead[0])
         suit = [c for c in hand if ordering.eff_suit(c) == led]
         if len(suit) <= len(lead):
             rest = [c for c in hand if ordering.eff_suit(c) != led]
             return suit + self.rng.sample(rest, len(lead) - len(suit))
-        shape = decompose(lead, ordering)
+        shape = combos.decompose(lead, ordering)
         if len(shape.components) == 1 and shape.components[0].kind == "tractor":
             pairs = shape.components[0].pair_len
-            runs = find_tractor_runs(suit, ordering, pairs)
+            runs = combos.find_tractor_runs(suit, ordering, pairs)
             if runs:
                 return list(self.rng.choice(runs))
         doubles = [c for c in sorted(set(suit)) if suit.count(c) == 2]
@@ -45,5 +52,4 @@ class RandomBot:
         return play + self.rng.sample(suit, len(lead) - len(play))
 
 
-def make_bot(policy="random", seed=None):
-    return RandomBot(policy, seed)
+make_bot = RandomBot
