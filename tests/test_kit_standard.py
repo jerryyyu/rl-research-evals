@@ -38,7 +38,7 @@ def test_a_game_can_keep_its_own_seed(laptop):
     assert seeds[:2] == ["1234567890"] * 2 and seeds[2] != seeds[0]
 
 
-@pytest.mark.parametrize("change,name", [({}, "v1"), ({"hours": "6"}, None), ({"budget": "20"}, None), ({"effort": "high"}, None)])
+@pytest.mark.parametrize("change,name", [({}, "v2"), ({"hours": "6"}, None), ({"budget": "20"}, None), ({"effort": "high"}, None)])
 def test_only_runs_under_the_rules_count_as_standard(box, monkeypatch, change, name):
     monkeypatch.setattr(box.os, "cpu_count", lambda: 16)
     assert box.follows(**{"hours": "2", "budget": "25", "effort": "medium", **change}) == name

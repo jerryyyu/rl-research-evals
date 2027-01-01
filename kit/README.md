@@ -143,6 +143,10 @@ Once it has started, the laptop can sleep. To grade an older run by the same rul
 `grader`, a fingerprint of the referee, task text, starters and opponents. It can't tell whether the seed was the same: `results/seeds.txt` can.
 To change a rule or an opponent, give the standard a new `name` and run every model again. Say whether a run had `papers`.
 
+`v2` tells the agent to use all of its time and to finish only near the end. Before it, a run
+could stop as soon as it had a result; one 8-hour run ended after 77 minutes. Don't put `v1` and `v2` runs in one comparison: a better score
+may come from the longer work. Other runs are told the same, unless they have a target, and `run.json` says `told_to_use_all_time`.
+
 One run per model shows what that run did, not which model is better. Aim for three.
 
 ## Other runs
