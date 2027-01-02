@@ -35,6 +35,19 @@ Deliver the strongest bot you can, and use all of your time to get there. A smal
 reason to stop. When an idea stops paying off, try a different one. Writing CLAIM.json and ending your turn ends the run, so do that only
 in the last {minutes} minutes. Keep a working bot in place before that, in case you are cut off.
 """
+PEOPLE = """
+## The bot has to play with people
+
+It will partner people and other bots, not only copies of itself, so it may not pass its partner secret messages:
+
+- No private codes. Don't give a meaning to anything the rules ignore, such as the order in which the cards of one play are listed, or how
+  long a move takes. Don't read such things in what others play either.
+- Don't choose cards by a scheme that only a partner running the same code would understand. Learning from which cards someone
+  played is fine, as long as it holds up when that player is a person or another bot.
+
+Check that your bot still plays well when its partner is a different bot. A gain that needs a copy of itself as partner does not count. Say in
+CLAIM.json how you checked.
+"""
 CLAUDE_VERSION = "2.1.358"
 UID = 1500
 STANDARD = json.loads((Path(__file__).resolve().parent / "standard.json").read_text())  # the rules every compared run follows
@@ -209,6 +222,11 @@ def setup_targets():
 def finish_note(seconds):
     """Tells the agent to use its whole run: the last 20 minutes are for finishing, or a tenth of a short run."""
     return FINISH.format(minutes=max(1, round(min(crew.LAST, seconds / 10) / 60)))
+
+
+def people_note(game):
+    """Sheng Ji bots play beside people on a real site. A speed task has to keep the original's cards, so it has its own referee and no such rule."""
+    return PEOPLE if game["referee"] in ("duel", "duel_clock") else ""
 
 
 def follows(hours, budget, effort):
@@ -395,7 +413,7 @@ def run(model, hours, budget, task_name, effort, *words):
     if cli:
         cli.check(model, effort)
     target = target_for(task_name) if target else None
-    folder, _, settings = load(task_name)
+    folder, game, settings = load(task_name)
     start_tree = folder / settings["start"]
     kind = f"{'-papers' if papers else ''}{f'-team{size}' if size > 1 else ''}{'-target' if target else ''}"
     name = f"{task_name.replace('/', '-')}{kind}-{model}-{time.strftime('%m%d-%H%M%S')}"
@@ -406,6 +424,7 @@ def run(model, hours, budget, task_name, effort, *words):
     out.mkdir(parents=True)
     task = (start_tree / "TASK.md").read_text()
     assert "You have 6 hours" in task
+    task += people_note(game)
     if papers:
         task += PAPERS
     if target:
@@ -603,7 +622,7 @@ def run(model, hours, budget, task_name, effort, *words):
     with open(out / "changes.diff", "w") as f:
         subprocess.run(["diff", "-ruN", "--no-dereference", "-x", "*.so", "-x", "*.c", "-x", "build", "-x", "__pycache__", "-x", "*.npz",
                         "-x", "*.jsonl", "-x", "*.pt", "-x", "data", "-x", "papers", str(start_tree), str(work)], stdout=f, stderr=subprocess.STDOUT)
-    info = {"name": name, "task": task_name, "papers": papers, "standard": None if team or target else follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "told_to_use_all_time": not target, "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": lead.turn,
+    info = {"name": name, "task": task_name, "papers": papers, "standard": None if team or target else follows(hours, budget, effort), "budget_usd": budget, "cpus": os.cpu_count(), "model": model, "effort": effort, "hours": round(hours, 4), "told_to_use_all_time": not target, "told_to_play_with_people": bool(people_note(game)), "ended": why, "claimed": (work / "CLAIM.json").is_file(), "turns": lead.turn,
             "minutes": round((time.time() - start) / 60, 1), "spent_usd": round(bill(), 2), "bot": save_bot(work, out / "bot.tar.gz")}
     if cli:
         used = [a.meter.tokens() for a in agents]
