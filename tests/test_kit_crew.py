@@ -259,3 +259,9 @@ def test_every_other_run_is_told_to_use_all_its_time(box, monkeypatch, hours, la
     box.run("opus", hours, "25", "go/scratch", "medium")
     assert "use all of your time" in prompts[0] and f"in the last {last} minutes" in prompts[0]
     assert info_of(box)[1]["told_to_use_all_time"]
+
+
+def test_sheng_ji_bots_are_told_to_play_with_people(box):
+    games = {p.parent.name: json.loads(p.read_text()) for p in (KIT / "games").glob("*/game.json")}
+    told = {name for name, game in games.items() if box.people_note(game)}
+    assert told == {"shengji", "shengji-rl"}  # not the speed tasks, which must keep the original's cards

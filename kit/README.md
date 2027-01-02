@@ -147,6 +147,11 @@ To change a rule or an opponent, give the standard a new `name` and run every mo
 could stop as soon as it had a result; one 8-hour run ended after 77 minutes. Don't put `v1` and `v2` runs in one comparison: a better score
 may come from the longer work. Other runs are told the same, unless they have a target, and `run.json` says `told_to_use_all_time`.
 
+Every Sheng Ji run that makes a bot stronger is also told that the bot has to play with people: no private codes between partners, and no gain that needs a copy of
+itself as partner. `told_to_play_with_people` in `run.json` marks these runs. Before this rule, one bot learned to pass
+messages through the order in which it listed its cards. The standard keeps its name, because no other game changed; that code was worth about 0.04 levels a round,
+within the margin of error.
+
 One run per model shows what that run did, not which model is better. Aim for three.
 
 ## Other runs
